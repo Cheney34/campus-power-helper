@@ -70,6 +70,20 @@ ANDROID_JAR=/path/to/android.jar BT_DIR=/path/to/build-tools/34.0.0 ./tools/buil
 
 **签名**：仓库不含私钥。首次构建时脚本会自动生成 `build/debug.jks`，只适合全新安装；若要从旧版本覆盖升级，请把自己原来的 `key.jks` 放进 `build/`（该目录已被 `.gitignore` 排除）。
 
+### 测试
+
+用电统计的聚合逻辑（跨天衔接、充值、平台期去重、脏数据、60 天裁剪）有一份不依赖 JUnit 的测试，直接跑 `main`：
+
+```bash
+javac -encoding UTF-8 -cp "$ANDROID_JAR" -d build/test \
+  app/src/main/java/cn/gdgm/powerwidget/UsageLog.java \
+  app/src/main/java/cn/gdgm/powerwidget/Prefs.java \
+  tools/test/UsageTest.java
+java -cp "build/test:$ANDROID_JAR" UsageTest
+```
+
+`$ANDROID_JAR` 指向 `platforms/android-XX/android.jar`，只是为了让编译期能找到 `Context` 等类型，测试本身不会调用 Android API。
+
 ## 目录结构
 
 ```

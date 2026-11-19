@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 小部件进度条：blue · 浅色 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@android:id/background">
+        <shape android:shape="rectangle">
+            <corners android:radius="3dp" />
+            <solid android:color="#1A000000" />
+        </shape>
+    </item>
+    <item android:id="@android:id/progress">
+        <clip>
+            <shape android:shape="rectangle">
+                <corners android:radius="3dp" />
+                <gradient android:angle="0"
+                    android:startColor="#FF6FB0FF"
+                    android:endColor="#FF277AF7"
+                    android:type="linear" />
+            </shape>
+        </clip>
+    </item>
+</layer-list>

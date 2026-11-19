@@ -1,0 +1,24 @@
+# 构建产物
+build/
+.gradle/
+local.properties
+captures/
+
+# 私钥不进版本库
+*.jks
+*.keystore
+
+# Android Studio / IDEA
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# 打包物
+*.apk
+*.aab
+*.idsig
+
+# 系统
+.DS_Store
+Thumbs.db

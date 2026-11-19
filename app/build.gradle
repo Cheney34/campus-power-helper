@@ -1,0 +1,31 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    compileSdk 33
+
+    defaultConfig {
+        applicationId "cn.gdgm.powerwidget"
+        minSdk 23
+        targetSdk 33
+        versionCode 7
+        versionName "4.2"
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // 要发布的话在这里补 signingConfigs，私钥不要提交进仓库
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+    }
+}

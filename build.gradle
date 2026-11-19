@@ -1,0 +1,5 @@
+// 顶层构建文件：只声明插件版本，具体配置在 app/build.gradle
+// 完全不用 AndroidX / Kotlin，纯 framework API，因此没有任何第三方依赖
+plugins {
+    id 'com.android.application' version '7.4.2' apply false
+}

@@ -18,9 +18,16 @@ import java.util.Locale;
 public class UsageLog {
 
     private static final String KEY = "usage_points";
+    /** 明细只留这么多天，再老的折进「累计」基数，曲线不会无限长 */
     private static final int KEEP_DAYS = 60;
     /** 读数没变化时，这个间隔内不重复记点（分钟） */
     private static final int DUP_WINDOW = 15;
+
+    /** 被裁掉那几天的用量之和，保证「累计」不随保留期缩水 */
+    private static final String KEY_BASE = "usage_base";
+    private static final String KEY_BASE_DAYS = "usage_base_days";
+    /** 第一次记录的时间，用来显示「自 x 月 x 日起」 */
+    private static final String KEY_SINCE = "usage_since";
 
     /** 一天的聚合结果 */
     public static class Day {
@@ -33,6 +40,24 @@ public class UsageLog {
         public float[] hourly = new float[25];
     }
 
+    /** 一段时间口径的汇总：今天 / 本周（周一起）/ 本月（1 号起）/ 累计 */
+    public static class Stats {
+        public double today;
+        public double week;
+        public double month;
+        public double total;
+        public double base;         // 已裁掉那些天的累计
+        public int days;            // 有记录的天数（含已裁掉的）
+        public int weekDays;
+        public int monthDays;
+        public double weekPeak;
+        public String weekPeakKey;
+        public double monthPeak;
+        public String monthPeakKey;
+        public long since;          // 首次记录时间，0 表示未知
+        public String lastKey;      // 最近一条记录的日期
+    }
+
     // ==================== 对外 ====================
 
     /** 记一个采样点。value 是页面上的剩余电量读数。 */
@@ -40,7 +65,27 @@ public class UsageLog {
         if (Double.isNaN(value) || Double.isInfinite(value) || value < 0) return;
         String db = Prefs.get(c, KEY, "");
         String out = append(db, System.currentTimeMillis(), value);
-        if (!out.equals(db)) Prefs.set(c, KEY, out);
+        if (out.equals(db)) return;
+
+        // 有老日期被裁掉时，把它们的用量并进基数，否则「累计」会莫名变小
+        String first = firstKey(out);
+        if (db.length() > 0 && first != null && lineCount(out) < lineCount(db)) {
+            double dropped = 0;
+            int days = 0;
+            for (Day d : parse(db)) {
+                if (d.key.compareTo(first) < 0) {
+                    dropped += d.used;
+                    days++;
+                }
+            }
+            if (days > 0) {
+                Prefs.set(c, KEY_BASE, fmt(base(c) + dropped));
+                Prefs.setLong(c, KEY_BASE_DAYS, Prefs.getLong(c, KEY_BASE_DAYS, 0) + days);
+            }
+        }
+
+        if (db.length() == 0) Prefs.setLong(c, KEY_SINCE, System.currentTimeMillis());
+        Prefs.set(c, KEY, out);
     }
 
     /** 最近 n 天（含今天），按时间正序，没有数据的天不返回 */
@@ -48,6 +93,11 @@ public class UsageLog {
         List<Day> all = parse(Prefs.get(c, KEY, ""));
         if (all.size() <= n) return all;
         return new ArrayList<>(all.subList(all.size() - n, all.size()));
+    }
+
+    /** 保留期内的全部记录，按时间正序 */
+    public static List<Day> all(Context c) {
+        return parse(Prefs.get(c, KEY, ""));
     }
 
     /** 今天的分时曲线：长度 25，-1 表示该小时还没数据 */
@@ -59,8 +109,19 @@ public class UsageLog {
         return k.equals(last.key) ? last : null;
     }
 
+    public static Stats stats(Context c) {
+        List<Day> all = all(c);
+        long since = Prefs.getLong(c, KEY_SINCE, 0L);
+        if (since == 0 && !all.isEmpty()) since = keyToMillis(all.get(0).key);
+        return compute(all, base(c), (int) Prefs.getLong(c, KEY_BASE_DAYS, 0),
+                since, System.currentTimeMillis());
+    }
+
     public static void clear(Context c) {
         Prefs.set(c, KEY, "");
+        Prefs.set(c, KEY_BASE, "0.00");
+        Prefs.setLong(c, KEY_BASE_DAYS, 0L);
+        Prefs.setLong(c, KEY_SINCE, 0L);
     }
 
     // ==================== 纯逻辑（可单测） ====================
@@ -187,6 +248,120 @@ public class UsageLog {
             out.add(d);
         }
         return out;
+    }
+
+    /**
+     * 汇总计算（纯函数，可单测）。口径：
+     *   今天   = 今天那一行
+     *   本周   = 本周一 00:00 起，到最近一条记录为止
+     *   本月   = 本月 1 日起
+     *   累计   = 保留期内所有天 + 已被裁掉的基数
+     * 日均按「有记录的天数」算，没打开 App 的那天不拉低平均值。
+     */
+    public static Stats compute(List<Day> all, double base, int baseDays, long since, long now) {
+        Stats s = new Stats();
+        s.base = base;
+        s.since = since;
+        if (all == null) all = new ArrayList<>();
+
+        String todayKey = dayKey(now);
+        String weekStart = weekStartKey(now);
+        String monthPrefix = todayKey.substring(0, 6);
+
+        for (Day d : all) {
+            s.total += d.used;
+            s.days++;
+            s.lastKey = d.key;
+            if (todayKey.equals(d.key)) s.today = d.used;
+
+            if (d.key.compareTo(weekStart) >= 0 && d.key.compareTo(todayKey) <= 0) {
+                s.week += d.used;
+                s.weekDays++;
+                if (d.used > s.weekPeak) {
+                    s.weekPeak = d.used;
+                    s.weekPeakKey = d.key;
+                }
+            }
+            if (d.key.startsWith(monthPrefix)) {
+                s.month += d.used;
+                s.monthDays++;
+                if (d.used > s.monthPeak) {
+                    s.monthPeak = d.used;
+                    s.monthPeakKey = d.key;
+                }
+            }
+        }
+        s.total += base;
+        s.days += baseDays;
+        return s;
+    }
+
+    private static double base(Context c) {
+        return parseDouble(Prefs.get(c, KEY_BASE, "0"), 0);
+    }
+
+    private static String firstKey(String db) {
+        if (db == null) return null;
+        for (String line : db.split("\n")) {
+            int bar = line.indexOf('|');
+            if (bar > 0) return line.substring(0, bar).trim();
+        }
+        return null;
+    }
+
+    private static int lineCount(String db) {
+        if (db == null || db.length() == 0) return 0;
+        int n = 0;
+        for (String line : db.split("\n")) {
+            if (line.trim().length() > 0) n++;
+        }
+        return n;
+    }
+
+    private static double parseDouble(String s, double def) {
+        try {
+            return Double.parseDouble(s);
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
+    /** 本周一（00:00）的日期键 */
+    public static String weekStartKey(long ts) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(ts);
+        c.set(Calendar.HOUR_OF_DAY, 0);
+        c.set(Calendar.MINUTE, 0);
+        c.set(Calendar.SECOND, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        // Calendar 里周日是 1，换算成「距离本周一几天」
+        int back = (c.get(Calendar.DAY_OF_WEEK) + 5) % 7;
+        c.add(Calendar.DAY_OF_YEAR, -back);
+        return dayKey(c.getTimeInMillis());
+    }
+
+    /** 周几：周一 / 周二 …（给「最高的一天」这类文案用） */
+    public static String weekdayCn(String key) {
+        long ts = keyToMillis(key);
+        if (ts <= 0) return "";
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(ts);
+        String[] names = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
+        return names[c.get(Calendar.DAY_OF_WEEK) - 1];
+    }
+
+    public static long keyToMillis(String key) {
+        if (key == null || key.length() != 8) return 0;
+        try {
+            Calendar c = Calendar.getInstance();
+            c.clear();
+            c.set(Integer.parseInt(key.substring(0, 4)),
+                    Integer.parseInt(key.substring(4, 6)) - 1,
+                    Integer.parseInt(key.substring(6, 8)));
+            return c.getTimeInMillis();
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     // ==================== 小工具 ====================

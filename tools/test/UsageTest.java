@@ -102,6 +102,52 @@ public class UsageTest {
         ds = UsageLog.parse(db);
         check("脏数据能跳过", ds.size() >= 1, "size=" + ds.size());
 
+        // 9. 汇总口径：今天 / 本周（周一起）/ 本月 / 累计
+        db = "";
+        db = UsageLog.append(db, at(2026, 10, 31, 20, 0), 100.00);
+        db = UsageLog.append(db, at(2026, 11, 1, 20, 0), 99.00);   // 11/01 用 1
+        db = UsageLog.append(db, at(2026, 11, 10, 20, 0), 97.00);  // 11/10 用 2
+        db = UsageLog.append(db, at(2026, 11, 15, 20, 0), 94.00);  // 11/15 用 3
+        db = UsageLog.append(db, at(2026, 11, 16, 20, 0), 90.00);  // 11/16 用 4
+        db = UsageLog.append(db, at(2026, 11, 17, 20, 0), 85.00);  // 11/17 用 5
+        db = UsageLog.append(db, at(2026, 11, 18, 20, 0), 79.00);  // 11/18 用 6
+        ds = UsageLog.parse(db);
+        long now = at(2026, 11, 18, 21, 0);
+        UsageLog.Stats st = UsageLog.compute(ds, 0, 0, at(2026, 10, 31, 20, 0), now);
+        check("今天 = 6", Math.abs(st.today - 6) < 1e-6, "" + st.today);
+        check("本周 = 15（周一起）", Math.abs(st.week - 15) < 1e-6, "" + st.week);
+        check("本月 = 21", Math.abs(st.month - 21) < 1e-6, "" + st.month);
+        check("累计 = 21（首点只作起点，不算用量）", Math.abs(st.total - 21) < 1e-6, "" + st.total);
+        check("天数 7 / 本周 3 / 本月 6",
+                st.days == 7 && st.weekDays == 3 && st.monthDays == 6,
+                st.days + "/" + st.weekDays + "/" + st.monthDays);
+        check("峰值日 = 11/18 6 度",
+                Math.abs(st.weekPeak - 6) < 1e-6 && "20261118".equals(st.monthPeakKey),
+                st.weekPeak + "/" + st.monthPeakKey);
+        check("本月峰值 6 度", Math.abs(st.monthPeak - 6) < 1e-6, "" + st.monthPeak);
+
+        // 10. 被裁掉的老数据要算进累计
+        st = UsageLog.compute(ds, 50, 30, 0, now);
+        check("累计含基数 = 71", Math.abs(st.total - 71) < 1e-6, "" + st.total);
+        check("天数含基数 = 37", st.days == 37, "" + st.days);
+
+        // 11. 周起点：周日归上一个周一
+        check("周三所属周一", "20261116".equals(UsageLog.weekStartKey(now)),
+                UsageLog.weekStartKey(now));
+        check("周日归上周一", "20261116".equals(UsageLog.weekStartKey(at(2026, 11, 22, 10, 0))),
+                UsageLog.weekStartKey(at(2026, 11, 22, 10, 0)));
+
+        // 12. 跨月：12/01 时本月归零、周从 11/30 起
+        UsageLog.Stats dec = UsageLog.compute(ds, 0, 0, 0, at(2026, 12, 1, 9, 0));
+        check("12/01 本月 = 0", Math.abs(dec.month) < 1e-6, "" + dec.month);
+        check("12/01 今天 = 0", Math.abs(dec.today) < 1e-6, "" + dec.today);
+        check("12/01 周起点 = 11/30", "20261130".equals(UsageLog.weekStartKey(at(2026, 12, 1, 9, 0))),
+                UsageLog.weekStartKey(at(2026, 12, 1, 9, 0)));
+
+        // 13. 周几文案
+        check("20261118 是周三", "周三".equals(UsageLog.weekdayCn("20261118")),
+                UsageLog.weekdayCn("20261118"));
+
         System.out.println();
         System.out.println("passed " + pass + ", failed " + fail);
         if (fail > 0) System.exit(1);

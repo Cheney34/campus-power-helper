@@ -8,6 +8,9 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Message;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.RelativeSizeSpan;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -41,7 +44,8 @@ public class MainActivity extends Activity {
     private ProgressBar pvBar;
 
     private ChartView chart;
-    private TextView tvUsage, segHour, segWeek;
+    private TextView tvUsage, segDay, segWeek, segMonth, segTotal;
+    private TextView statDay, statWeek, statMonth, statTotal;
 
     private static final int[] SEGS = {R.id.seg_sys, R.id.seg_light, R.id.seg_dark};
     private static final int[] DOTS = {R.id.dot_0, R.id.dot_1, R.id.dot_2, R.id.dot_3};
@@ -86,8 +90,14 @@ public class MainActivity extends Activity {
 
         chart = (ChartView) findViewById(R.id.chart);
         tvUsage = (TextView) findViewById(R.id.tv_usage);
-        segHour = (TextView) findViewById(R.id.seg_hour);
+        segDay = (TextView) findViewById(R.id.seg_day);
         segWeek = (TextView) findViewById(R.id.seg_week);
+        segMonth = (TextView) findViewById(R.id.seg_month);
+        segTotal = (TextView) findViewById(R.id.seg_total);
+        statDay = (TextView) findViewById(R.id.stat_day);
+        statWeek = (TextView) findViewById(R.id.stat_week);
+        statMonth = (TextView) findViewById(R.id.stat_month);
+        statTotal = (TextView) findViewById(R.id.stat_total);
 
         loadPrefs();
         if (Prefs.get(this, "url", "").length() == 0) savePrefs();
@@ -452,23 +462,50 @@ public class MainActivity extends Activity {
 
     // ==================== 用电趋势 ====================
 
-    private boolean usageWeek() {
-        return "1".equals(Prefs.get(this, "usage_mode", "0"));
+    private static final int MODE_TODAY = 0;
+    private static final int MODE_WEEK = 1;
+    private static final int MODE_MONTH = 2;
+    private static final int MODE_TOTAL = 3;
+
+    private static final String[] WEEK_CHARS = {"一", "二", "三", "四", "五", "六", "日"};
+
+    private int usageMode() {
+        try {
+            int m = Integer.parseInt(Prefs.get(this, "usage_mode", "0"));
+            return Math.max(MODE_TODAY, Math.min(MODE_TOTAL, m));
+        } catch (Exception e) {
+            return MODE_TODAY;
+        }
+    }
+
+    private void setUsageMode(int mode) {
+        Prefs.set(this, "usage_mode", String.valueOf(mode));
+        updateUsage();
     }
 
     private void setupUsage() {
-        segHour.setOnClickListener(new View.OnClickListener() {
+        segDay.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                Prefs.set(MainActivity.this, "usage_mode", "0");
-                updateUsage();
+                setUsageMode(MODE_TODAY);
             }
         });
         segWeek.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                Prefs.set(MainActivity.this, "usage_mode", "1");
-                updateUsage();
+                setUsageMode(MODE_WEEK);
+            }
+        });
+        segMonth.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setUsageMode(MODE_MONTH);
+            }
+        });
+        segTotal.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setUsageMode(MODE_TOTAL);
             }
         });
         // 长按标题清空历史，省一个按钮
@@ -493,75 +530,175 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 按当前模式刷新曲线与下方那行统计 */
+    /** 顶部四个读数 + 当前口径的曲线，一次刷新全部重算 */
     private void updateUsage() {
         if (chart == null) return;
         Palette p = Palette.current(this);
-        boolean week = usageWeek();
+        int mode = usageMode();
         chart.setColors(p.accent, p.dark ? 0x1FFFFFFF : 0x14000000, p.text3, p.card);
-        styleChip(segHour, !week, p);
-        styleChip(segWeek, week, p);
+        styleChip(segDay, mode == MODE_TODAY, p);
+        styleChip(segWeek, mode == MODE_WEEK, p);
+        styleChip(segMonth, mode == MODE_MONTH, p);
+        styleChip(segTotal, mode == MODE_TOTAL, p);
 
-        if (!week) {
-            UsageLog.Day d = UsageLog.today(this);
-            if (d == null || d.points < 2) {
-                chart.setHint("今天还没攒到数据，App 每半小时采一次");
-                chart.setHourly(new float[]{-1f});
-                tvUsage.setText(Prefs.get(this, "value", "").length() > 0
-                        ? "下一次采样之后，这里会出现今天的曲线" : "还没有读数");
-                return;
-            }
-            chart.setHourly(d.hourly);
-            String range = d.start > d.end
-                    ? " · " + one(d.start) + " → " + one(d.end)
-                    : "";
-            tvUsage.setText("今天已用 " + one(d.used) + " 度" + range + " · " + d.points + " 次采样");
-        } else {
-            java.util.List<UsageLog.Day> list = UsageLog.recent(this, 7);
-            chart.setHint("还没有足够的记录");
-            if (list.isEmpty()) {
-                chart.setDays(new float[]{0f}, null);
-                tvUsage.setText("还没有记录到用量，攒够一天就有曲线");
-                return;
-            }
-            double total = 0;
-            for (UsageLog.Day d : list) total += d.used;
+        UsageLog.Stats st = UsageLog.stats(this);
+        statDay.setText(kwhSpan(st.today));
+        statWeek.setText(kwhSpan(st.week));
+        statMonth.setText(kwhSpan(st.month));
+        statTotal.setText(kwhSpan(st.total));
 
-            float[] vals;
-            String[] labels;
-            boolean anchored = UsageLog.isToday(list.get(list.size() - 1).key);
-            if (anchored) {
-                // 按日历铺 7 格，中间没打开 App 的那天补 0，横轴才均匀
-                int n = 7;
-                vals = new float[n];
-                labels = new String[n];
-                for (int i = 0; i < n; i++) labels[i] = UsageLog.shortDay(dayKeyAgo(n - 1 - i));
-                for (UsageLog.Day d : list) {
-                    String k = UsageLog.shortDay(d.key);
-                    for (int i = 0; i < n; i++) {
-                        if (labels[i].equals(k)) vals[i] = (float) d.used;
-                    }
-                }
-            } else {
-                // 数据停在以前（比如很久没联网）：直接按记录顺序铺开
-                int n = Math.min(7, list.size());
-                vals = new float[n];
-                labels = new String[n];
-                for (int i = 0; i < n; i++) {
-                    UsageLog.Day d = list.get(list.size() - n + i);
-                    vals[i] = (float) d.used;
-                    labels[i] = UsageLog.shortDay(d.key);
-                }
-            }
-            chart.setDays(vals, labels);
-            if (total <= 0.005) {
-                tvUsage.setText("还没记录到用量，攒够一天就有曲线");
-            } else {
-                tvUsage.setText("近 " + list.size() + " 天共 " + one(total) + " 度 · 日均 "
-                        + one(total / Math.max(1, list.size())) + " 度"
-                        + (anchored ? " · 今天仍在累计" : ""));
-            }
+        java.util.List<UsageLog.Day> all = UsageLog.all(this);
+        switch (mode) {
+            case MODE_WEEK:
+                renderWeek(all, st);
+                break;
+            case MODE_MONTH:
+                renderMonth(all, st);
+                break;
+            case MODE_TOTAL:
+                renderTotal(all, st);
+                break;
+            default:
+                renderToday(st);
+                break;
         }
+    }
+
+    /** 今天：0–24 点的累计用量 */
+    private void renderToday(UsageLog.Stats st) {
+        UsageLog.Day d = UsageLog.today(this);
+        if (d == null || d.points < 2) {
+            chart.setHint("今天还没攒到数据，App 每半小时采一次");
+            chart.setDays(new float[0], null);
+            tvUsage.setText(Prefs.get(this, "value", "").length() > 0
+                    ? "下一次采样之后，这里会出现今天的分时曲线" : "还没有读数");
+            return;
+        }
+        chart.setHourly(d.hourly);
+        String range = d.start > d.end
+                ? " · " + one(d.start) + " → " + one(d.end)
+                : "";
+        tvUsage.setText("今天已用 " + one(d.used) + " 度" + range + " · " + d.points + " 次采样");
+    }
+
+    /** 本周：周一到今天，每天一根 */
+    private void renderWeek(java.util.List<UsageLog.Day> all, UsageLog.Stats st) {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        int idx = (c.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7;  // 周一 = 0
+        int n = idx + 1;
+        String[] keys = new String[n];
+        String[] labels = new String[n];
+        float[] vals = new float[n];
+        for (int i = 0; i < n; i++) {
+            keys[i] = dayKeyAgo(n - 1 - i);
+            labels[i] = WEEK_CHARS[i];
+            vals[i] = (float) usedOn(all, keys[i]);
+        }
+        chart.setHint("本周还没有记录");
+        chart.setDays(vals, labels);
+
+        String range = n == 1 ? UsageLog.shortDay(keys[0])
+                : UsageLog.shortDay(keys[0]) + " – " + UsageLog.shortDay(keys[n - 1]);
+        if (st.weekDays == 0) {
+            tvUsage.setText("本周（" + range + "）还没有记录到用电");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("本周 ").append(range).append(" 已用 ").append(one(st.week)).append(" 度");
+        sb.append("\n日均 ").append(one(st.week / st.weekDays)).append(" 度");
+        if (st.weekPeak > 0.005) {
+            sb.append(" · 最高 ").append(one(st.weekPeak))
+                    .append(" 度（").append(UsageLog.weekdayCn(st.weekPeakKey)).append("）");
+        }
+        tvUsage.setText(sb.toString());
+    }
+
+    /** 本月：1 号到今天，每天一根（按日历铺，缺的那天补 0） */
+    private void renderMonth(java.util.List<UsageLog.Day> all, UsageLog.Stats st) {
+        String today = UsageLog.dayKey(System.currentTimeMillis());
+        String prefix = today.substring(0, 6);
+        int n = Integer.parseInt(today.substring(6, 8));
+        float[] vals = new float[n];
+        String[] labels = new String[n];
+        for (int i = 0; i < n; i++) {
+            int day = i + 1;
+            String key = prefix + (day < 10 ? "0" : "") + day;
+            vals[i] = (float) usedOn(all, key);
+            labels[i] = String.valueOf(day);
+        }
+        chart.setHint("本月还没有记录");
+        chart.setDays(vals, labels);
+
+        if (st.monthDays == 0) {
+            tvUsage.setText("本月还没有记录到用电");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("本月 1 日").append(n > 1 ? " – " + n + " 日" : "")
+                .append("已用 ").append(one(st.month)).append(" 度");
+        sb.append("\n日均 ").append(one(st.month / st.monthDays)).append(" 度");
+        if (st.monthPeak > 0.005) {
+            sb.append(" · 最高 ").append(one(st.monthPeak))
+                    .append(" 度（").append(UsageLog.shortDay(st.monthPeakKey)).append("）");
+        }
+        sb.append(" · 记录了 ").append(st.monthDays).append(" 天");
+        tvUsage.setText(sb.toString());
+    }
+
+    /** 累计：保留期内逐日累加的曲线，总数含早已裁掉的明细 */
+    private void renderTotal(java.util.List<UsageLog.Day> all, UsageLog.Stats st) {
+        if (all.isEmpty()) {
+            chart.setHint("还没有记录到用电");
+            chart.setDays(new float[0], null);
+            tvUsage.setText(st.base > 0
+                    ? "累计 " + one(st.total) + " 度（明细已归档）"
+                    : "还没有记录到用电，攒够一天就有曲线");
+            return;
+        }
+        int n = all.size();
+        float[] vals = new float[n];
+        String[] labels = new String[n];
+        double cum = st.base;
+        for (int i = 0; i < n; i++) {
+            cum += all.get(i).used;
+            vals[i] = (float) cum;
+            labels[i] = UsageLog.shortDay(all.get(i).key);
+        }
+        chart.setHint("还没有足够的记录");
+        chart.setDays(vals, labels);
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("累计 ").append(one(st.total)).append(" 度 · 记录 ").append(st.days).append(" 天");
+        sb.append("\n日均 ").append(one(st.total / Math.max(1, st.days))).append(" 度");
+        if (st.since > 0) {
+            sb.append(" · 自 ").append(new SimpleDateFormat("yyyy/M/d", Locale.CHINA)
+                    .format(new Date(st.since))).append(" 起");
+        }
+        tvUsage.setText(sb.toString());
+    }
+
+    private static double usedOn(java.util.List<UsageLog.Day> all, String key) {
+        for (int i = all.size() - 1; i >= 0; i--) {
+            if (key.equals(all.get(i).key)) return all.get(i).used;
+        }
+        return 0;
+    }
+
+    /** 读数 + 小一号的「度」 */
+    private static CharSequence kwhSpan(double v) {
+        String s = kwh(v);
+        SpannableString ss = new SpannableString(s + " 度");
+        ss.setSpan(new RelativeSizeSpan(0.6f), s.length(), ss.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return ss;
+    }
+
+    /** 顶部格子地方小：小数位随量级收，别撑破一行 */
+    private static String kwh(double v) {
+        if (v < 0.005) return "0";
+        if (v >= 1000) return String.valueOf(Math.round(v));
+        if (v >= 10) return String.format(Locale.US, "%.1f", v);
+        return String.format(Locale.US, "%.2f", v);
     }
 
     private static String dayKeyAgo(int daysAgo) {

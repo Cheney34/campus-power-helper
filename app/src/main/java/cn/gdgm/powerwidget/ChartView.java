@@ -133,7 +133,7 @@ public class ChartView extends View {
 
         if (plotW <= 0 || plotH <= 0) return;
 
-        if (vals.length < 2) {
+        if (vals.length == 0) {
             drawEmpty(canvas, w, h);
             return;
         }
@@ -157,25 +157,29 @@ public class ChartView extends View {
         float[] xs = new float[n];
         for (int i = 0; i < n; i++) {
             xs[i] = xFor(i, n, pl, plotW);
-            float y = pt + plotH * (1 - vals[i] / maxV);
-            if (i == 0) {
-                path.moveTo(xs[i], y);
-                area.moveTo(xs[i], pt + plotH);
-                area.lineTo(xs[i], y);
-            } else {
-                // 用直线即可：采样点稀疏，曲线平滑反而误导
-                path.lineTo(xs[i], y);
-                area.lineTo(xs[i], y);
-            }
         }
-        area.lineTo(xs[n - 1], pt + plotH);
-        area.close();
+        if (n >= 2) {
+            for (int i = 0; i < n; i++) {
+                float y = pt + plotH * (1 - vals[i] / maxV);
+                if (i == 0) {
+                    path.moveTo(xs[i], y);
+                    area.moveTo(xs[i], pt + plotH);
+                    area.lineTo(xs[i], y);
+                } else {
+                    // 用直线即可：采样点稀疏，曲线平滑反而误导
+                    path.lineTo(xs[i], y);
+                    area.lineTo(xs[i], y);
+                }
+            }
+            area.lineTo(xs[n - 1], pt + plotH);
+            area.close();
 
-        pFill.setShader(new LinearGradient(0, pt, 0, pt + plotH,
-                withAlpha(accent, 0.28f), withAlpha(accent, 0.02f), Shader.TileMode.CLAMP));
-        canvas.drawPath(area, pFill);
-        pFill.setShader(null);
-        canvas.drawPath(path, pLine);
+            pFill.setShader(new LinearGradient(0, pt, 0, pt + plotH,
+                    withAlpha(accent, 0.28f), withAlpha(accent, 0.02f), Shader.TileMode.CLAMP));
+            canvas.drawPath(area, pFill);
+            pFill.setShader(null);
+            canvas.drawPath(path, pLine);
+        }
 
         // 末点：画个实心点，一眼看到「现在多少」
         canvas.drawCircle(xs[n - 1], pt + plotH * (1 - vals[n - 1] / maxV), d(3.4f), pDot);
@@ -203,18 +207,32 @@ public class ChartView extends View {
                 if (m == 24) tx = right - pText.measureText(s);
                 canvas.drawText(s, tx, y, pText);
             }
-        } else if (labels != null && labels.length == n) {
-            // 点多了只标首、中、尾，避免挤成一团
-            int step = n <= 4 ? 1 : Math.max(1, (n - 1) / 3);
-            for (int i = 0; i < n; i++) {
-                if (i != n - 1 && i % step != 0) continue;
-                String s = labels[i];
-                float tx = xs[i] - pText.measureText(s) / 2f;
-                if (i == 0) tx = left;
-                if (i == n - 1) tx = right - pText.measureText(s);
-                canvas.drawText(s, tx, y, pText);
+            return;
+        }
+        if (labels == null || labels.length != n) return;
+
+        if (n <= 7) {
+            // 一周以内每个点都标，7 个「一…日」刚好排得开
+            for (int i = 0; i < n; i++) drawXLabel(canvas, xs[i], labels[i], left, right, y);
+        } else {
+            // 点多了固定标 4 个，下标按等分取，首尾一定在里面
+            for (int k = 0; k < 4; k++) {
+                int i = Math.round(k * (n - 1) / 3f);
+                if (i < 0) i = 0;
+                if (i > n - 1) i = n - 1;
+                drawXLabel(canvas, xs[i], labels[i], left, right, y);
             }
         }
+    }
+
+    /** 标签居中压在刻度下，左右两边夹住，避免被画布裁掉 */
+    private void drawXLabel(Canvas canvas, float x, String s, float left, float right, float y) {
+        if (s == null) return;
+        float tw = pText.measureText(s);
+        float tx = x - tw / 2f;
+        if (tx < left) tx = left;
+        if (tx > right - tw) tx = right - tw;
+        canvas.drawText(s, tx, y, pText);
     }
 
     private void drawEmpty(Canvas canvas, int w, int h) {
@@ -229,7 +247,8 @@ public class ChartView extends View {
     }
 
     private static final float[] NICE = {0.1f, 0.2f, 0.25f, 0.5f, 1f, 2f, 2.5f, 5f, 10f,
-            15f, 20f, 25f, 30f, 40f, 50f, 80f, 100f};
+            15f, 20f, 25f, 30f, 40f, 50f, 80f, 100f, 150f, 200f, 250f, 300f,
+            400f, 500f, 800f, 1000f, 1500f, 2000f};
 
     /**
      * 纵轴上界：先按 3 条网格线倒推每格该多大，再把每格取成 0.1/0.2/0.5 这类整数步长，
@@ -240,7 +259,7 @@ public class ChartView extends View {
         for (float n : NICE) {
             if (n >= unit) return n * 3f;
         }
-        return 150f;
+        return unit * 3f;
     }
 
     private String fmt(float v) {

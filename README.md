@@ -77,7 +77,9 @@ ANDROID_JAR=/path/to/android.jar BT_DIR=/path/to/build-tools/34.0.0 ./tools/buil
 
 构建脚本走的是 `aapt2 → javac → d8 → zip → zipalign → apksigner`，和 Gradle 内部做的事一样，只是不联网、不需要 Gradle 发行版。
 
-**签名**：仓库不含私钥。首次构建时脚本会自动生成 `build/debug.jks`，只适合全新安装；若要从旧版本覆盖升级，请把自己原来的 `key.jks` 放进 `build/`（该目录已被 `.gitignore` 排除）。
+**签名**：仓库不含私钥。把 `release.jks` 与 `keystore.properties` 放进 `signing/`（整个目录已被 `.gitignore` 排除），`tools/build.sh` 与 Gradle 都会自动读取，任何机器构建出的 APK 都是同一张证书，可以直接覆盖安装；没有 `signing/` 时，`build.sh` 会沿用 `build/key.jks`，若也没有就生成一次性 `build/debug.jks`，只适合全新安装、不能覆盖升级。
+
+> Release 里的 APK 由作者私钥签名，证书 SHA-256 `3B:93:3D:90:A2:5E:92:6A:53:BC:C2:FB:C7:18:03:68:6E:6B:3F:2B:1B:E6:92:EF:70:1D:CD:87:F8:7F:C2:5B`。想覆盖安装就用同一份 key，或直接用 Release 附件。
 
 ### 测试
 

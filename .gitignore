@@ -4,7 +4,8 @@ build/
 local.properties
 captures/
 
-# 私钥不进版本库
+# 私钥不进版本库：本地固定签名放 signing/（release.jks + keystore.properties）
+signing/
 *.jks
 *.keystore
 

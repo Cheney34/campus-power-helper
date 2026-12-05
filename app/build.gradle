@@ -2,6 +2,15 @@ plugins {
     id 'com.android.application'
 }
 
+// 签名：私钥不在仓库里。本地把 release.jks 与 keystore.properties 放进 signing/
+// （该目录已被 .gitignore 排除），Android Studio 与 tools/build.sh 共用这份配置。
+def keystoreProps = new Properties()
+def keystorePropsFile = rootProject.file('signing/keystore.properties')
+def hasReleaseKey = keystorePropsFile.exists()
+if (hasReleaseKey) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
 android {
     compileSdk 33
 
@@ -9,14 +18,33 @@ android {
         applicationId "cn.gdgm.powerwidget"
         minSdk 23
         targetSdk 33
-        versionCode 7
-        versionName "4.2"
+        versionCode 8
+        versionName "4.3"
+    }
+
+    if (hasReleaseKey) {
+        signingConfigs {
+            release {
+                storeFile rootProject.file('signing/' + keystoreProps.getProperty('storeFile', 'release.jks'))
+                storePassword keystoreProps.getProperty('storePassword', '')
+                keyAlias keystoreProps.getProperty('keyAlias', 'pw')
+                keyPassword keystoreProps.getProperty('keyPassword', '')
+            }
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            // 要发布的话在这里补 signingConfigs，私钥不要提交进仓库
+            if (hasReleaseKey) {
+                signingConfig signingConfigs.release
+            }
+        }
+        debug {
+            // 本地有固定签名时，Run 出来的包也能覆盖正式版
+            if (hasReleaseKey) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 

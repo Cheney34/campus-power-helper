@@ -37,17 +37,30 @@ if [ -z "${ANDROID_JAR:-}" ] || [ -z "${BT_DIR:-}" ] || [ ! -f "$ANDROID_JAR" ];
 fi
 
 # ---------- 签名 ----------
-# 仓库不带私钥。build/key.jks 存在就沿用（覆盖安装必须同一签名），
-# 否则生成一个仅用于本机安装的临时 key。
-KS="${KS:-$OUT/key.jks}"
-KS_PASS="${KS_PASS:-gdgm123456}"
-ALIAS="${ALIAS:-pw}"
+# 仓库不带私钥，按顺序取：
+#   1. signing/keystore.properties（本地固定签名，signing/ 已在 .gitignore）
+#   2. build/key.jks（沿用旧签名，覆盖安装用）
+#   3. 生成一次性 build/debug.jks（只适合全新安装）
+# 想临时换 key：KS=/path/to.jks KS_PASS=... KEY_PASS=... ALIAS=... ./tools/build.sh
+KS_PROPS="$ROOT/signing/keystore.properties"
+if [ -f "$KS_PROPS" ]; then
+    prop() { sed -n "s/^$1=//p" "$KS_PROPS" | tr -d '\r'; }
+    KS="${KS:-$ROOT/signing/$(prop storeFile)}"
+    KS_PASS="${KS_PASS:-$(prop storePassword)}"
+    KEY_PASS="${KEY_PASS:-$(prop keyPassword)}"
+    ALIAS="${ALIAS:-$(prop keyAlias)}"
+else
+    KS="${KS:-$OUT/key.jks}"
+    ALIAS="${ALIAS:-pw}"
+fi
+KS_PASS="${KS_PASS:-debugpass}"
+KEY_PASS="${KEY_PASS:-$KS_PASS}"
 if [ ! -f "$KS" ]; then
     KS="$OUT/debug.jks"
     if [ ! -f "$KS" ]; then
         echo "[0/6] 生成临时签名 key -> $KS"
         keytool -genkeypair -keystore "$KS" -alias "$ALIAS" -keyalg RSA -keysize 2048 \
-            -validity 10000 -storepass "$KS_PASS" -keypass "$KS_PASS" \
+            -validity 10000 -storepass "$KS_PASS" -keypass "$KEY_PASS" \
             -dname "CN=Web Power Widget, O=Open Source, C=CN" >/dev/null 2>&1
     fi
 fi
@@ -78,7 +91,7 @@ cp "$OUT/base.apk" "$OUT/unsigned.apk"
 echo "[6/6] align + sign"
 "$BT_DIR/zipalign" -f 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"
 "$BT_DIR/apksigner" sign --ks "$KS" --ks-pass "pass:$KS_PASS" \
-    --ks-key-alias "$ALIAS" --key-pass "pass:$KS_PASS" \
+    --ks-key-alias "$ALIAS" --key-pass "pass:$KEY_PASS" \
     --out "$OUT/web-power-widget.apk" "$OUT/aligned.apk"
 
 ls -lh "$OUT/web-power-widget.apk"

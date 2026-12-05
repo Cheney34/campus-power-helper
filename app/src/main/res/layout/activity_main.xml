@@ -154,7 +154,7 @@
                             android:layout_height="wrap_content"
                             android:tag="t1"
                             android:text="0"
-                            android:textSize="17sp"
+                            android:textSize="16sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -179,7 +179,7 @@
                             android:layout_height="wrap_content"
                             android:tag="t1"
                             android:text="0"
-                            android:textSize="17sp"
+                            android:textSize="16sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -204,7 +204,7 @@
                             android:layout_height="wrap_content"
                             android:tag="t1"
                             android:text="0"
-                            android:textSize="17sp"
+                            android:textSize="16sp"
                             android:textStyle="bold" />
 
                         <TextView
@@ -229,7 +229,7 @@
                             android:layout_height="wrap_content"
                             android:tag="t1"
                             android:text="0"
-                            android:textSize="17sp"
+                            android:textSize="16sp"
                             android:textStyle="bold" />
 
                         <TextView

@@ -8,9 +8,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Message;
-import android.text.SpannableString;
-import android.text.Spanned;
-import android.text.style.RelativeSizeSpan;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -542,10 +539,10 @@ public class MainActivity extends Activity {
         styleChip(segTotal, mode == MODE_TOTAL, p);
 
         UsageLog.Stats st = UsageLog.stats(this);
-        statDay.setText(kwhSpan(st.today));
-        statWeek.setText(kwhSpan(st.week));
-        statMonth.setText(kwhSpan(st.month));
-        statTotal.setText(kwhSpan(st.total));
+        statDay.setText(kwh(st.today));
+        statWeek.setText(kwh(st.week));
+        statMonth.setText(kwh(st.month));
+        statTotal.setText(kwh(st.total));
 
         java.util.List<UsageLog.Day> all = UsageLog.all(this);
         switch (mode) {
@@ -682,15 +679,6 @@ public class MainActivity extends Activity {
             if (key.equals(all.get(i).key)) return all.get(i).used;
         }
         return 0;
-    }
-
-    /** 读数 + 小一号的「度」 */
-    private static CharSequence kwhSpan(double v) {
-        String s = kwh(v);
-        SpannableString ss = new SpannableString(s + " 度");
-        ss.setSpan(new RelativeSizeSpan(0.6f), s.length(), ss.length(),
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        return ss;
     }
 
     /** 顶部格子地方小：小数位随量级收，别撑破一行 */

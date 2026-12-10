@@ -134,7 +134,7 @@
                         android:textSize="10sp" />
                 </LinearLayout>
 
-                <!-- 四个口径的读数：今天 / 本周 / 本月 / 累计 -->
+                <!-- 五个口径的读数：今天 / 本周 / 本月 / 年度 / 累计 -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -150,11 +150,16 @@
 
                         <TextView
                             android:id="@+id/stat_day"
-                            android:layout_width="wrap_content"
+                            android:layout_width="match_parent"
+                            android:gravity="center_horizontal"
                             android:layout_height="wrap_content"
                             android:tag="t1"
                             android:text="0"
-                            android:textSize="16sp"
+                            android:textSize="15sp"
+                            android:autoSizeTextType="uniform"
+                            android:autoSizeMinTextSize="10sp"
+                            android:autoSizeMaxTextSize="15sp"
+                            android:maxLines="1"
                             android:textStyle="bold" />
 
                         <TextView
@@ -175,11 +180,16 @@
 
                         <TextView
                             android:id="@+id/stat_week"
-                            android:layout_width="wrap_content"
+                            android:layout_width="match_parent"
+                            android:gravity="center_horizontal"
                             android:layout_height="wrap_content"
                             android:tag="t1"
                             android:text="0"
-                            android:textSize="16sp"
+                            android:textSize="15sp"
+                            android:autoSizeTextType="uniform"
+                            android:autoSizeMinTextSize="10sp"
+                            android:autoSizeMaxTextSize="15sp"
+                            android:maxLines="1"
                             android:textStyle="bold" />
 
                         <TextView
@@ -200,11 +210,16 @@
 
                         <TextView
                             android:id="@+id/stat_month"
-                            android:layout_width="wrap_content"
+                            android:layout_width="match_parent"
+                            android:gravity="center_horizontal"
                             android:layout_height="wrap_content"
                             android:tag="t1"
                             android:text="0"
-                            android:textSize="16sp"
+                            android:textSize="15sp"
+                            android:autoSizeTextType="uniform"
+                            android:autoSizeMinTextSize="10sp"
+                            android:autoSizeMaxTextSize="15sp"
+                            android:maxLines="1"
                             android:textStyle="bold" />
 
                         <TextView
@@ -224,12 +239,47 @@
                         android:orientation="vertical">
 
                         <TextView
-                            android:id="@+id/stat_total"
-                            android:layout_width="wrap_content"
+                            android:id="@+id/stat_year"
+                            android:layout_width="match_parent"
+                            android:gravity="center_horizontal"
                             android:layout_height="wrap_content"
                             android:tag="t1"
                             android:text="0"
-                            android:textSize="16sp"
+                            android:textSize="15sp"
+                            android:autoSizeTextType="uniform"
+                            android:autoSizeMinTextSize="10sp"
+                            android:autoSizeMaxTextSize="15sp"
+                            android:maxLines="1"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:tag="t3"
+                            android:text="年度"
+                            android:textSize="10sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:gravity="center_horizontal"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/stat_total"
+                            android:layout_width="match_parent"
+                            android:gravity="center_horizontal"
+                            android:layout_height="wrap_content"
+                            android:tag="t1"
+                            android:text="0"
+                            android:textSize="15sp"
+                            android:autoSizeTextType="uniform"
+                            android:autoSizeMinTextSize="10sp"
+                            android:autoSizeMaxTextSize="15sp"
+                            android:maxLines="1"
                             android:textStyle="bold" />
 
                         <TextView
@@ -242,7 +292,7 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- 曲线切换：今天分时 / 本周 / 本月 / 累计 -->
+                <!-- 图表切换：今天分时 / 本周 / 本月 / 年度 / 累计 -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -285,6 +335,18 @@
                         android:textSize="11sp" />
 
                     <TextView
+                        android:id="@+id/seg_year"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="6dp"
+                        android:gravity="center"
+                        android:paddingTop="7dp"
+                        android:paddingBottom="7dp"
+                        android:text="年度"
+                        android:textSize="11sp" />
+
+                    <TextView
                         android:id="@+id/seg_total"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
@@ -295,6 +357,45 @@
                         android:paddingBottom="7dp"
                         android:text="累计"
                         android:textSize="11sp" />
+                </LinearLayout>
+
+                <!-- 月份 / 年份浏览：只在「本月」「年度」两个视图里出现 -->
+                <LinearLayout
+                    android:id="@+id/period_bar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/period_prev"
+                        android:layout_width="36dp"
+                        android:layout_height="30dp"
+                        android:gravity="center"
+                        android:tag="soft"
+                        android:text="‹"
+                        android:textSize="16sp" />
+
+                    <TextView
+                        android:id="@+id/period_label"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:tag="t2"
+                        android:text="2026年12月"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/period_next"
+                        android:layout_width="36dp"
+                        android:layout_height="30dp"
+                        android:gravity="center"
+                        android:tag="soft"
+                        android:text="›"
+                        android:textSize="16sp" />
                 </LinearLayout>
 
                 <cn.gdgm.powerwidget.ChartView

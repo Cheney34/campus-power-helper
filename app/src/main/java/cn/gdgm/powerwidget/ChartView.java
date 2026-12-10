@@ -12,9 +12,10 @@ import android.view.View;
 import java.util.Locale;
 
 /**
- * 用电曲线：两种模式
+ * 用电曲线：三种模式
  *   MODE_HOUR  今日分时（横轴 0–24 点，纵轴累计用量）
- *   MODE_DAY   近 N 天（每天一个点）
+ *   MODE_DAY   近 N 天（每天一个点，折线）
+ *   MODE_BAR   周/月/年柱状（每天或每月一根）
  *
  * 纯 Canvas 画，不依赖第三方绘图库，深色/浅色只换三个颜色。
  */
@@ -22,6 +23,7 @@ public class ChartView extends View {
 
     public static final int MODE_HOUR = 0;
     public static final int MODE_DAY = 1;
+    public static final int MODE_BAR = 2;
 
     private final Paint pLine = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pFill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -103,6 +105,14 @@ public class ChartView extends View {
         invalidate();
     }
 
+    /** 柱状：周/月/年视图，每格一根柱子 */
+    public void setBars(float[] perSlot, String[] slotLabels) {
+        mode = MODE_BAR;
+        vals = perSlot == null ? new float[0] : perSlot;
+        labels = slotLabels;
+        invalidate();
+    }
+
     public void setHint(String h) {
         hint = h;
         invalidate();
@@ -150,6 +160,12 @@ public class ChartView extends View {
             canvas.drawText(s, pl - d(6f) - pText.measureText(s), y + d(3.5f), pText);
         }
 
+        // 柱状模式：周/月/年，每格一根
+        if (mode == MODE_BAR) {
+            drawBars(canvas, w, pl, pr, pt, plotW, plotH, maxV);
+            return;
+        }
+
         // 折线路径
         int n = vals.length;
         path.reset();
@@ -186,6 +202,70 @@ public class ChartView extends View {
         canvas.drawCircle(xs[n - 1], pt + plotH * (1 - vals[n - 1] / maxV), d(1.6f), pInner);
 
         drawXLabels(canvas, xs, n, pl, w - pr, pt + plotH);
+    }
+
+    /**
+     * 柱状图：周 / 月 / 年视图。
+     * 每个 slot 等宽，柱宽取 slot 的 56%（上限 18dp），顶边圆角 2dp。
+     * slot 少（≤12）时把数值标在柱顶，多了就只靠纵轴刻度，不然字会糊成一片。
+     */
+    private void drawBars(Canvas canvas, int w, float pl, float pr, float pt,
+                          float plotW, float plotH, float maxV) {
+        int n = vals.length;
+        float baseY = pt + plotH;
+        float slot = plotW / n;
+        float barW = Math.min(slot * 0.56f, d(18f));
+        if (barW < d(3f)) barW = d(3f);
+
+        boolean withValue = n <= 7;   // 只在周视图标数值，月/年格子太窄，标了会糊
+        for (int i = 0; i < n; i++) {
+            float v = Math.max(0, vals[i]);
+            float cx = pl + slot * i + slot / 2f;
+            float h = plotH * (v / maxV);
+            if (h < d(1.2f) && v > 0) h = d(1.2f);   // 极小值也留一条，不然看不出有数据
+            float left = cx - barW / 2f;
+            float top = baseY - h;
+
+            if (v <= 0) {
+                // 零值画一条淡淡的底线，表示"这天没数据"而不是"图坏了"
+                pFill.setShader(null);
+                pFill.setColor(withAlpha(cText, 0.18f));
+                canvas.drawRect(left, baseY - d(1f), left + barW, baseY, pFill);
+            } else {
+                pFill.setShader(new LinearGradient(0, top, 0, baseY,
+                        withAlpha(accent, 0.95f), withAlpha(accent, 0.45f),
+                        Shader.TileMode.CLAMP));
+                canvas.drawRoundRect(left, top, left + barW, baseY, d(2f), d(2f), pFill);
+                pFill.setShader(null);
+            }
+
+            if (withValue && v > 0.005f) {
+                String s = fmt(v);
+                float tw = pText.measureText(s);
+                float tx = cx - tw / 2f;
+                if (tx < d(1f)) tx = d(1f);
+                if (tx > w - pr - tw) tx = w - pr - tw;
+                float ty = top - d(2.5f);
+                if (ty < pt + d(9f)) ty = top + d(9f);   // 柱子高得顶到天花板时，把字挪进柱子里
+                canvas.drawText(s, tx, ty, pText);
+            }
+        }
+
+        // 横轴标签：格数多的时候等分取 4 个，首尾一定在里面
+        if (labels == null || labels.length != n) return;
+        float ly = baseY + d(13f);
+        if (n <= 7) {
+            for (int i = 0; i < n; i++) {
+                drawXLabel(canvas, pl + slot * i + slot / 2f, labels[i], pl, w - pr, ly);
+            }
+        } else {
+            for (int k = 0; k < 4; k++) {
+                int i = Math.round(k * (n - 1) / 3f);
+                if (i < 0) i = 0;
+                if (i >= n) i = n - 1;
+                drawXLabel(canvas, pl + slot * i + slot / 2f, labels[i], pl, w - pr, ly);
+            }
+        }
     }
 
     private float xFor(int i, int n, float pl, float plotW) {

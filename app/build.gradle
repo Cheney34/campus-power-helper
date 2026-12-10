@@ -18,8 +18,8 @@ android {
         applicationId "cn.gdgm.powerwidget"
         minSdk 23
         targetSdk 33
-        versionCode 8
-        versionName "4.3"
+        versionCode 9
+        versionName "4.4"
     }
 
     if (hasReleaseKey) {

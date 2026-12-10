@@ -23,6 +23,17 @@ public class UsageLog {
     /** 读数没变化时，这个间隔内不重复记点（分钟） */
     private static final int DUP_WINDOW = 15;
 
+    /**
+     * 长期日汇总存档：一天一行 yyyyMMdd=当日用量。
+     *
+     * 为什么要有它：明细只留 60 天（一天最多 48 个点，再长 SharedPreferences 就不好看了），
+     * 但「年度总电量」要求读到 1 月 1 日。所以明细管**分时曲线**，
+     * 这份日汇总管**日/周/月/年统计**，两套数据各管一段，互不拖累。
+     * 800 天 ≈ 两年多，足够跨年统计，体积也只有 ~20KB。
+     */
+    private static final String KEY_DAILY = "usage_daily";
+    private static final int KEEP_DAILY_DAYS = 800;
+
     /** 被裁掉那几天的用量之和，保证「累计」不随保留期缩水 */
     private static final String KEY_BASE = "usage_base";
     private static final String KEY_BASE_DAYS = "usage_base_days";
@@ -54,6 +65,11 @@ public class UsageLog {
         public String weekPeakKey;
         public double monthPeak;
         public String monthPeakKey;
+        /** 本自然年（1 月 1 日起）合计 */
+        public double year;
+        public int yearDays;
+        public double yearPeak;
+        public String yearPeakKey;
         public long since;          // 首次记录时间，0 表示未知
         public String lastKey;      // 最近一条记录的日期
     }
@@ -64,28 +80,78 @@ public class UsageLog {
     public static void record(Context c, double value) {
         if (Double.isNaN(value) || Double.isInfinite(value) || value < 0) return;
         String db = Prefs.get(c, KEY, "");
+        if (db.length() > 0 && Prefs.get(c, KEY_DAILY, "").length() == 0) migrateDaily(c);
         String out = append(db, System.currentTimeMillis(), value);
         if (out.equals(db)) return;
 
-        // 有老日期被裁掉时，把它们的用量并进基数，否则「累计」会莫名变小
-        String first = firstKey(out);
-        if (db.length() > 0 && first != null && lineCount(out) < lineCount(db)) {
-            double dropped = 0;
-            int days = 0;
-            for (Day d : parse(db)) {
-                if (d.key.compareTo(first) < 0) {
-                    dropped += d.used;
-                    days++;
-                }
-            }
-            if (days > 0) {
-                Prefs.set(c, KEY_BASE, fmt(base(c) + dropped));
-                Prefs.setLong(c, KEY_BASE_DAYS, Prefs.getLong(c, KEY_BASE_DAYS, 0) + days);
-            }
-        }
+        // 明细被裁掉的老日期：不并进 base，而是写进长期日汇总——
+        // base 只负责「日汇总都装不下」的那部分，否则累计会把同一批电算两遍。
+        //
+        // 判断「有没有被裁」不能看行数：明细满 60 天时，append 是「加一天、删一天」，
+        // 行数恒定 60，lineCount 比较永远为假。要看首日键有没有往后挪。
+        String daily = carryDropped(db, out, Prefs.get(c, KEY_DAILY, ""));
 
         if (db.length() == 0) Prefs.setLong(c, KEY_SINCE, System.currentTimeMillis());
         Prefs.set(c, KEY, out);
+
+        // 顺带把今天的日汇总刷新到长期存档里（同一天反复覆盖，不新增行）
+        java.util.List<Day> days = parse(out);
+        if (!days.isEmpty()) {
+            Day last = days.get(days.size() - 1);
+            daily = upsertDaily(daily, last.key, last.used);
+        }
+
+        // 日汇总本身超过 800 天被挤出去的那些，才进 base
+        double evicted = evictedSum(Prefs.get(c, KEY_DAILY, ""), daily);
+        if (evicted > 0) {
+            Prefs.set(c, KEY_BASE, fmt(base(c) + evicted));
+            Prefs.setLong(c, KEY_BASE_DAYS,
+                    Prefs.getLong(c, KEY_BASE_DAYS, 0) + evictedDays(Prefs.get(c, KEY_DAILY, ""), daily));
+        }
+        if (!daily.equals(Prefs.get(c, KEY_DAILY, ""))) Prefs.set(c, KEY_DAILY, daily);
+    }
+
+    /**
+     * 明细从 oldDb 变成 newDb 时，把被裁掉的那些天补进日汇总。纯函数，可单测。
+     * 判断依据是首日键有没有往后挪，而不是行数——明细满 60 天时行数是恒定的。
+     */
+    public static String carryDropped(String oldDb, String newDb, String dailyDb) {
+        String first = firstKey(newDb);
+        String firstBefore = firstKey(oldDb);
+        if (oldDb == null || oldDb.length() == 0 || first == null || firstBefore == null) return dailyDb;
+        if (first.compareTo(firstBefore) <= 0) return dailyDb;
+        String daily = dailyDb == null ? "" : dailyDb;
+        java.util.Set<String> known = new java.util.HashSet<>();
+        for (Day d : parseDaily(daily)) known.add(d.key);
+        for (Day d : parse(oldDb)) {
+            if (d.key.compareTo(first) >= 0) continue;
+            // 只补缺失，绝不覆盖：这一天在当天已经被记录过，
+            // 而从明细重算时它已是第一行，缺了前一天的末读数，会把跨天那一段算丢。
+            if (known.contains(d.key)) continue;
+            daily = upsertDaily(daily, d.key, d.used);
+        }
+        return daily;
+    }
+
+    /** old 里有、next 里没有的那些天的用量和（即被 800 天上限挤掉的部分） */
+    public static double evictedSum(String oldDb, String nextDb) {
+        java.util.Set<String> keep = new java.util.HashSet<>();
+        for (Day d : parseDaily(nextDb)) keep.add(d.key);
+        double s = 0;
+        for (Day d : parseDaily(oldDb)) {
+            if (!keep.contains(d.key)) s += d.used;
+        }
+        return s;
+    }
+
+    public static int evictedDays(String oldDb, String nextDb) {
+        java.util.Set<String> keep = new java.util.HashSet<>();
+        for (Day d : parseDaily(nextDb)) keep.add(d.key);
+        int n = 0;
+        for (Day d : parseDaily(oldDb)) {
+            if (!keep.contains(d.key)) n++;
+        }
+        return n;
     }
 
     /** 最近 n 天（含今天），按时间正序，没有数据的天不返回 */
@@ -95,9 +161,34 @@ public class UsageLog {
         return new ArrayList<>(all.subList(all.size() - n, all.size()));
     }
 
-    /** 保留期内的全部记录，按时间正序 */
+    /**
+     * 统计口径用的日汇总列表，按日期正序。
+     * 优先用长期存档（800 天）；老版本升级上来的第一次还没有存档，就用明细兜底。
+     */
     public static List<Day> all(Context c) {
+        String daily = Prefs.get(c, KEY_DAILY, "");
+        if (daily.length() == 0) {
+            migrateDaily(c);
+            daily = Prefs.get(c, KEY_DAILY, "");
+        }
+        if (daily.length() > 0) return parseDaily(daily);
         return parse(Prefs.get(c, KEY, ""));
+    }
+
+    /**
+     * 老版本升上来（或日汇总空着）时，用明细补一份日汇总。
+     * record() 也要先调一次：否则第一条导致滚动的记录会只写进 1 天，
+     * 之后 migrateDaily 看到"非空"就不再补，前面 59 天就全丢了。
+     */
+    private static void migrateDaily(Context c) {
+        String db = Prefs.get(c, KEY, "");
+        if (db.length() == 0) return;
+        StringBuilder sb = new StringBuilder();
+        for (Day d : parse(db)) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(d.key).append('=').append(fmt(d.used));
+        }
+        if (sb.length() > 0) Prefs.set(c, KEY_DAILY, sb.toString());
     }
 
     /** 今天的分时曲线：长度 25，-1 表示该小时还没数据 */
@@ -119,6 +210,7 @@ public class UsageLog {
 
     public static void clear(Context c) {
         Prefs.set(c, KEY, "");
+        Prefs.set(c, KEY_DAILY, "");
         Prefs.set(c, KEY_BASE, "0.00");
         Prefs.setLong(c, KEY_BASE_DAYS, 0L);
         Prefs.setLong(c, KEY_SINCE, 0L);
@@ -250,11 +342,126 @@ public class UsageLog {
         return out;
     }
 
+    // ==================== 长期日汇总（纯逻辑） ====================
+
+    /**
+     * 写入/更新某一天的用量：已有这行就覆盖，没有就按日期顺序插进去，超期从最老的开始裁。
+     * 纯函数，无副作用，便于单测。
+     */
+    public static String upsertDaily(String db, String dayKey, double used) {
+        if (dayKey == null || dayKey.length() != 8) return db == null ? "" : db;
+        java.util.TreeMap<String, Double> map = new java.util.TreeMap<>();
+        if (db != null && db.length() > 0) {
+            for (String line : db.split("\n")) {
+                String s = line.trim();
+                if (s.length() == 0) continue;
+                int eq = s.indexOf('=');
+                if (eq != 8) continue;
+                try {
+                    map.put(s.substring(0, 8), Double.parseDouble(s.substring(9)));
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        map.put(dayKey, used);
+        while (map.size() > KEEP_DAILY_DAYS) {
+            map.pollFirstEntry();
+        }
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, Double> e : map.entrySet()) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(e.getKey()).append('=').append(fmt(e.getValue()));
+        }
+        return sb.toString();
+    }
+
+    /** 解析长期日汇总：yyyyMMdd=用量 → Day（只有 key/used/start/end 有意义） */
+    public static List<Day> parseDaily(String db) {
+        List<Day> out = new ArrayList<>();
+        if (db == null || db.length() == 0) return out;
+        for (String line : db.split("\n")) {
+            String s = line.trim();
+            if (s.length() == 0) continue;
+            int eq = s.indexOf('=');
+            if (eq != 8) continue;
+            Day d = new Day();
+            d.key = s.substring(0, 8);
+            try {
+                d.used = Double.parseDouble(s.substring(9));
+            } catch (Exception e) {
+                continue;
+            }
+            d.points = 1;
+            out.add(d);
+        }
+        return out;
+    }
+
+    /** 某个月（yyyyMM）的逐日用量，按 1..天数 铺开，缺的补 0。给月视图柱状图用 */
+    public static float[] monthSeries(List<Day> all, String ym) {
+        int days = daysInMonth(ym);
+        float[] v = new float[days];
+        if (all == null) return v;
+        for (Day d : all) {
+            if (d.key == null || d.key.length() != 8 || !d.key.startsWith(ym)) continue;
+            int day = Integer.parseInt(d.key.substring(6, 8));
+            if (day >= 1 && day <= days) v[day - 1] = (float) d.used;
+        }
+        return v;
+    }
+
+    /** 某一年（yyyy）的逐月合计，长度 12。给年视图柱状图用 */
+    public static float[] yearSeries(List<Day> all, String year) {
+        float[] v = new float[12];
+        if (all == null) return v;
+        for (Day d : all) {
+            if (d.key == null || d.key.length() != 8 || !d.key.startsWith(year)) continue;
+            int m = Integer.parseInt(d.key.substring(4, 6));
+            if (m >= 1 && m <= 12) v[m - 1] += (float) d.used;
+        }
+        return v;
+    }
+
+    /** 某个月 / 某年的合计，纯函数 */
+    public static double sumMonth(List<Day> all, String ym) {
+        double s = 0;
+        if (all == null) return 0;
+        for (Day d : all) {
+            if (d.key != null && d.key.startsWith(ym)) s += d.used;
+        }
+        return s;
+    }
+
+    public static double sumYear(List<Day> all, String year) {
+        double s = 0;
+        if (all == null) return 0;
+        for (Day d : all) {
+            if (d.key != null && d.key.startsWith(year)) s += d.used;
+        }
+        return s;
+    }
+
+    /** yyyyMM 这个月有多少天 */
+    public static int daysInMonth(String ym) {
+        if (ym == null || ym.length() != 6) return 31;
+        try {
+            int y = Integer.parseInt(ym.substring(0, 4));
+            int m = Integer.parseInt(ym.substring(4, 6));
+            Calendar c = Calendar.getInstance();
+            c.clear();
+            c.set(y, m - 1, 1);
+            return c.getActualMaximum(Calendar.DAY_OF_MONTH);
+        } catch (Exception e) {
+            return 31;
+        }
+    }
+
     /**
      * 汇总计算（纯函数，可单测）。口径：
      *   今天   = 今天那一行
      *   本周   = 本周一 00:00 起，到最近一条记录为止
      *   本月   = 本月 1 日起
+     *   本年   = 本年 1 月 1 日起
      *   累计   = 保留期内所有天 + 已被裁掉的基数
      * 日均按「有记录的天数」算，没打开 App 的那天不拉低平均值。
      */
@@ -267,6 +474,7 @@ public class UsageLog {
         String todayKey = dayKey(now);
         String weekStart = weekStartKey(now);
         String monthPrefix = todayKey.substring(0, 6);
+        String yearPrefix = todayKey.substring(0, 4);
 
         for (Day d : all) {
             s.total += d.used;
@@ -290,6 +498,14 @@ public class UsageLog {
                     s.monthPeakKey = d.key;
                 }
             }
+            if (d.key.startsWith(yearPrefix) && d.key.compareTo(todayKey) <= 0) {
+                s.year += d.used;
+                s.yearDays++;
+                if (d.used > s.yearPeak) {
+                    s.yearPeak = d.used;
+                    s.yearPeakKey = d.key;
+                }
+            }
         }
         s.total += base;
         s.days += baseDays;
@@ -307,15 +523,6 @@ public class UsageLog {
             if (bar > 0) return line.substring(0, bar).trim();
         }
         return null;
-    }
-
-    private static int lineCount(String db) {
-        if (db == null || db.length() == 0) return 0;
-        int n = 0;
-        for (String line : db.split("\n")) {
-            if (line.trim().length() > 0) n++;
-        }
-        return n;
     }
 
     private static double parseDouble(String s, double def) {
@@ -368,6 +575,32 @@ public class UsageLog {
 
     public static String dayKey(long ts) {
         return new SimpleDateFormat("yyyyMMdd", Locale.US).format(ts);
+    }
+
+    /** yyyyMM */
+    public static String monthKey(long ts) {
+        return new SimpleDateFormat("yyyyMM", Locale.US).format(ts);
+    }
+
+    /** 月份前后平移：202612 + 1 -> 202701 */
+    public static String shiftMonth(String ym, int delta) {
+        if (ym == null || ym.length() != 6) return ym;
+        try {
+            Calendar c = Calendar.getInstance();
+            c.clear();
+            c.set(Integer.parseInt(ym.substring(0, 4)),
+                    Integer.parseInt(ym.substring(4, 6)) - 1, 1);
+            c.add(Calendar.MONTH, delta);
+            return monthKey(c.getTimeInMillis());
+        } catch (Exception e) {
+            return ym;
+        }
+    }
+
+    /** 202612 -> 2026年12月 */
+    public static String monthLabel(String ym) {
+        if (ym == null || ym.length() != 6) return ym;
+        return ym.substring(0, 4) + "年" + Integer.parseInt(ym.substring(4, 6)) + "月";
     }
 
     /** 20261118 -> 11/18 */

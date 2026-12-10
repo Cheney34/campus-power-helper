@@ -17,6 +17,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -41,8 +42,10 @@ public class MainActivity extends Activity {
     private ProgressBar pvBar;
 
     private ChartView chart;
-    private TextView tvUsage, segDay, segWeek, segMonth, segTotal;
-    private TextView statDay, statWeek, statMonth, statTotal;
+    private TextView tvUsage, segDay, segWeek, segMonth, segYear, segTotal;
+    private TextView statDay, statWeek, statMonth, statYear, statTotal;
+    private LinearLayout periodBar;
+    private TextView periodPrev, periodNext, periodLabel;
 
     private static final int[] SEGS = {R.id.seg_sys, R.id.seg_light, R.id.seg_dark};
     private static final int[] DOTS = {R.id.dot_0, R.id.dot_1, R.id.dot_2, R.id.dot_3};
@@ -90,11 +93,17 @@ public class MainActivity extends Activity {
         segDay = (TextView) findViewById(R.id.seg_day);
         segWeek = (TextView) findViewById(R.id.seg_week);
         segMonth = (TextView) findViewById(R.id.seg_month);
+        segYear = (TextView) findViewById(R.id.seg_year);
         segTotal = (TextView) findViewById(R.id.seg_total);
         statDay = (TextView) findViewById(R.id.stat_day);
         statWeek = (TextView) findViewById(R.id.stat_week);
         statMonth = (TextView) findViewById(R.id.stat_month);
+        statYear = (TextView) findViewById(R.id.stat_year);
         statTotal = (TextView) findViewById(R.id.stat_total);
+        periodBar = (LinearLayout) findViewById(R.id.period_bar);
+        periodPrev = (TextView) findViewById(R.id.period_prev);
+        periodNext = (TextView) findViewById(R.id.period_next);
+        periodLabel = (TextView) findViewById(R.id.period_label);
 
         loadPrefs();
         if (Prefs.get(this, "url", "").length() == 0) savePrefs();
@@ -462,14 +471,17 @@ public class MainActivity extends Activity {
     private static final int MODE_TODAY = 0;
     private static final int MODE_WEEK = 1;
     private static final int MODE_MONTH = 2;
+    // 3 = 累计（沿用 4.3 里存的旧值，升级后老用户的选择不变）
     private static final int MODE_TOTAL = 3;
+    private static final int MODE_YEAR = 4;
+    private static final int MODE_MAX = MODE_YEAR;
 
     private static final String[] WEEK_CHARS = {"一", "二", "三", "四", "五", "六", "日"};
 
     private int usageMode() {
         try {
             int m = Integer.parseInt(Prefs.get(this, "usage_mode", "0"));
-            return Math.max(MODE_TODAY, Math.min(MODE_TOTAL, m));
+            return Math.max(MODE_TODAY, Math.min(MODE_MAX, m));
         } catch (Exception e) {
             return MODE_TODAY;
         }
@@ -499,10 +511,29 @@ public class MainActivity extends Activity {
                 setUsageMode(MODE_MONTH);
             }
         });
+        segYear.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setUsageMode(MODE_YEAR);
+            }
+        });
         segTotal.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 setUsageMode(MODE_TOTAL);
+            }
+        });
+
+        periodPrev.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                shiftPeriod(-1);
+            }
+        });
+        periodNext.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                shiftPeriod(1);
             }
         });
         // 长按标题清空历史，省一个按钮
@@ -536,13 +567,18 @@ public class MainActivity extends Activity {
         styleChip(segDay, mode == MODE_TODAY, p);
         styleChip(segWeek, mode == MODE_WEEK, p);
         styleChip(segMonth, mode == MODE_MONTH, p);
+        styleChip(segYear, mode == MODE_YEAR, p);
         styleChip(segTotal, mode == MODE_TOTAL, p);
 
         UsageLog.Stats st = UsageLog.stats(this);
         statDay.setText(kwh(st.today));
         statWeek.setText(kwh(st.week));
         statMonth.setText(kwh(st.month));
+        statYear.setText(kwh(st.year));
         statTotal.setText(kwh(st.total));
+
+        boolean browse = (mode == MODE_MONTH || mode == MODE_YEAR);
+        periodBar.setVisibility(browse ? View.VISIBLE : View.GONE);
 
         java.util.List<UsageLog.Day> all = UsageLog.all(this);
         switch (mode) {
@@ -550,7 +586,10 @@ public class MainActivity extends Activity {
                 renderWeek(all, st);
                 break;
             case MODE_MONTH:
-                renderMonth(all, st);
+                renderMonth(all);
+                break;
+            case MODE_YEAR:
+                renderYear(all);
                 break;
             case MODE_TOTAL:
                 renderTotal(all, st);
@@ -559,6 +598,60 @@ public class MainActivity extends Activity {
                 renderToday(st);
                 break;
         }
+    }
+
+    /** 当前正在浏览的月份（yyyyMM）/ 年份（yyyy），默认就是本月/今年 */
+    private String browseMonth() {
+        String nowYm = UsageLog.monthKey(System.currentTimeMillis());
+        String v = Prefs.get(this, "usage_ym", "");
+        if (v.length() != 6) return nowYm;
+        if (v.compareTo(nowYm) > 0) return nowYm;              // 存进来时是未来（改过系统时间）
+        String first = earliestMonth();
+        if (v.compareTo(first) < 0) return first;              // 记录被清过，旧月份没意义了
+        return v;
+    }
+
+    private String browseYear() {
+        String nowY = UsageLog.monthKey(System.currentTimeMillis()).substring(0, 4);
+        String v = Prefs.get(this, "usage_year", "");
+        if (v.length() != 4) return nowY;
+        if (v.compareTo(nowY) > 0) return nowY;
+        String first = earliestMonth().substring(0, 4);
+        if (v.compareTo(first) < 0) return first;
+        return v;
+    }
+
+    /** 最早有记录的那个月（yyyyMM），没有记录就返回本月 */
+    private String earliestMonth() {
+        java.util.List<UsageLog.Day> all = UsageLog.all(this);
+        if (all.isEmpty() || all.get(0).key == null || all.get(0).key.length() != 8) {
+            return UsageLog.monthKey(System.currentTimeMillis());
+        }
+        return all.get(0).key.substring(0, 6);
+    }
+
+    /** ‹ › 翻页：月视图按月翻，年视图按年翻；两端都不越界 */
+    private void shiftPeriod(int delta) {
+        if (usageMode() == MODE_MONTH) {
+            String next = UsageLog.shiftMonth(browseMonth(), delta);
+            String nowYm = UsageLog.monthKey(System.currentTimeMillis());
+            String firstYm = earliestMonth();
+            if (next.compareTo(nowYm) > 0) next = nowYm;      // 别翻进未来
+            if (next.compareTo(firstYm) < 0) next = firstYm;  // 也别翻到没数据之前
+            Prefs.set(this, "usage_ym", next);
+        } else if (usageMode() == MODE_YEAR) {
+            int y = Integer.parseInt(browseYear()) + delta;
+            int nowY = Integer.parseInt(UsageLog.monthKey(System.currentTimeMillis()).substring(0, 4));
+            int firstY = Integer.parseInt(earliestMonth().substring(0, 4));
+            if (y > nowY) y = nowY;
+            if (y < firstY) y = firstY;
+            Prefs.set(this, "usage_year", String.valueOf(y));
+        }
+        updateUsage();
+    }
+
+    private void showPeriodLabel(String text) {
+        periodLabel.setText(text);
     }
 
     /** 今天：0–24 点的累计用量 */
@@ -578,28 +671,28 @@ public class MainActivity extends Activity {
         tvUsage.setText("今天已用 " + one(d.used) + " 度" + range + " · " + d.points + " 次采样");
     }
 
-    /** 本周：周一到今天，每天一根 */
+    /** 本周：周一到周日，每天一根柱子（还没到的日子是空的） */
     private void renderWeek(java.util.List<UsageLog.Day> all, UsageLog.Stats st) {
-        java.util.Calendar c = java.util.Calendar.getInstance();
-        int idx = (c.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7;  // 周一 = 0
-        int n = idx + 1;
-        String[] keys = new String[n];
-        String[] labels = new String[n];
-        float[] vals = new float[n];
-        for (int i = 0; i < n; i++) {
-            keys[i] = dayKeyAgo(n - 1 - i);
+        String weekStart = UsageLog.weekStartKey(System.currentTimeMillis());
+        String[] labels = new String[7];
+        float[] vals = new float[7];
+        String[] keys = new String[7];
+        for (int i = 0; i < 7; i++) {
+            keys[i] = shiftDay(weekStart, i);
             labels[i] = WEEK_CHARS[i];
             vals[i] = (float) usedOn(all, keys[i]);
         }
-        chart.setHint("本周还没有记录");
-        chart.setDays(vals, labels);
+        showPeriodLabel(UsageLog.shortDay(keys[0]) + " – " + UsageLog.shortDay(keys[6]));
 
-        String range = n == 1 ? UsageLog.shortDay(keys[0])
-                : UsageLog.shortDay(keys[0]) + " – " + UsageLog.shortDay(keys[n - 1]);
+        String range = UsageLog.shortDay(keys[0]) + " – " + UsageLog.shortDay(keys[6]);
         if (st.weekDays == 0) {
-            tvUsage.setText("本周（" + range + "）还没有记录到用电");
+            chart.setHint("本周还没有记录");
+            chart.setBars(new float[0], null);
+            tvUsage.setText("本周（" + range + "）还没有记录到用电。\n后台每半小时采一次，攒够一天才会有柱子。");
             return;
         }
+        chart.setHint("本周还没有记录");
+        chart.setBars(vals, labels);
         StringBuilder sb = new StringBuilder();
         sb.append("本周 ").append(range).append(" 已用 ").append(one(st.week)).append(" 度");
         sb.append("\n日均 ").append(one(st.week / st.weekDays)).append(" 度");
@@ -610,40 +703,103 @@ public class MainActivity extends Activity {
         tvUsage.setText(sb.toString());
     }
 
-    /** 本月：1 号到今天，每天一根（按日历铺，缺的那天补 0） */
-    private void renderMonth(java.util.List<UsageLog.Day> all, UsageLog.Stats st) {
-        String today = UsageLog.dayKey(System.currentTimeMillis());
-        String prefix = today.substring(0, 6);
-        int n = Integer.parseInt(today.substring(6, 8));
-        float[] vals = new float[n];
-        String[] labels = new String[n];
-        for (int i = 0; i < n; i++) {
-            int day = i + 1;
-            String key = prefix + (day < 10 ? "0" : "") + day;
-            vals[i] = (float) usedOn(all, key);
-            labels[i] = String.valueOf(day);
-        }
-        chart.setHint("本月还没有记录");
-        chart.setDays(vals, labels);
+    /** 本月：任意月份的逐日柱状，用 ‹ › 翻月 */
+    private void renderMonth(java.util.List<UsageLog.Day> all) {
+        String ym = browseMonth();
+        float[] vals = UsageLog.monthSeries(all, ym);
+        String[] labels = new String[vals.length];
+        for (int i = 0; i < vals.length; i++) labels[i] = String.valueOf(i + 1);
 
-        if (st.monthDays == 0) {
-            tvUsage.setText("本月还没有记录到用电");
+        showPeriodLabel(UsageLog.monthLabel(ym));
+
+        double sum = 0;
+        int daysWith = 0;
+        double peak = 0;
+        int peakDay = 0;
+        for (int i = 0; i < vals.length; i++) {
+            if (vals[i] > 0.005f) {
+                sum += vals[i];
+                daysWith++;
+                if (vals[i] > peak) {
+                    peak = vals[i];
+                    peakDay = i + 1;
+                }
+            }
+        }
+        periodNext.setVisibility(ym.compareTo(UsageLog.monthKey(System.currentTimeMillis())) >= 0
+                ? View.INVISIBLE : View.VISIBLE);
+        periodPrev.setVisibility(ym.compareTo(earliestMonth()) <= 0
+                ? View.INVISIBLE : View.VISIBLE);
+
+        if (daysWith == 0) {
+            chart.setHint("这个月还没有记录");
+            chart.setBars(new float[0], null);
+            tvUsage.setText(UsageLog.monthLabel(ym) + "还没有记录到用电。\n"
+                    + "统计需要时间累积：新装的 App 只有从今天开始的数据。");
             return;
         }
+        chart.setHint("这个月还没有记录");
+        chart.setBars(vals, labels);
         StringBuilder sb = new StringBuilder();
-        sb.append("本月 1 日").append(n > 1 ? " – " + n + " 日" : "")
-                .append("已用 ").append(one(st.month)).append(" 度");
-        sb.append("\n日均 ").append(one(st.month / st.monthDays)).append(" 度");
-        if (st.monthPeak > 0.005) {
-            sb.append(" · 最高 ").append(one(st.monthPeak))
-                    .append(" 度（").append(UsageLog.shortDay(st.monthPeakKey)).append("）");
+        sb.append(UsageLog.monthLabel(ym)).append(" 已用 ").append(one(sum)).append(" 度");
+        sb.append("\n日均 ").append(one(sum / daysWith)).append(" 度");
+        if (peak > 0.005) {
+            sb.append(" · 最高 ").append(one(peak)).append(" 度（").append(peakDay).append(" 日）");
         }
-        sb.append(" · 记录了 ").append(st.monthDays).append(" 天");
+        sb.append(" · 记录了 ").append(daysWith).append(" 天");
+        tvUsage.setText(sb.toString());
+    }
+
+    /** 年度：12 个月各一根柱子，用 ‹ › 翻年 */
+    private void renderYear(java.util.List<UsageLog.Day> all) {
+        String year = browseYear();
+        float[] vals = UsageLog.yearSeries(all, year);
+        String[] labels = new String[12];
+        for (int i = 0; i < 12; i++) labels[i] = (i + 1) + "月";
+
+        showPeriodLabel(year + " 年");
+
+        double sum = 0;
+        int monthsWith = 0;
+        double peak = 0;
+        int peakMonth = 0;
+        for (int i = 0; i < 12; i++) {
+            if (vals[i] > 0.005f) {
+                sum += vals[i];
+                monthsWith++;
+                if (vals[i] > peak) {
+                    peak = vals[i];
+                    peakMonth = i + 1;
+                }
+            }
+        }
+        String nowYear = UsageLog.monthKey(System.currentTimeMillis()).substring(0, 4);
+        periodNext.setVisibility(year.compareTo(nowYear) >= 0 ? View.INVISIBLE : View.VISIBLE);
+        periodPrev.setVisibility(year.compareTo(earliestMonth().substring(0, 4)) <= 0
+                ? View.INVISIBLE : View.VISIBLE);
+
+        if (monthsWith == 0) {
+            chart.setHint("这一年还没有记录");
+            chart.setBars(new float[0], null);
+            tvUsage.setText(year + " 年还没有记录到用电。\n"
+                    + "年度统计要靠日汇总长期积累，装好之后跨过一个月才看得出形状。");
+            return;
+        }
+        chart.setHint("这一年还没有记录");
+        chart.setBars(vals, labels);
+        StringBuilder sb = new StringBuilder();
+        sb.append(year).append(" 年已用 ").append(one(sum)).append(" 度");
+        sb.append(" · 有记录的 ").append(monthsWith).append(" 个月");
+        if (peak > 0.005) {
+            sb.append("\n最高 ").append(peakMonth).append(" 月 ").append(one(peak)).append(" 度");
+        }
+        sb.append(" · 月均 ").append(one(sum / monthsWith)).append(" 度");
         tvUsage.setText(sb.toString());
     }
 
     /** 累计：保留期内逐日累加的曲线，总数含早已裁掉的明细 */
     private void renderTotal(java.util.List<UsageLog.Day> all, UsageLog.Stats st) {
+        showPeriodLabel("");
         if (all.isEmpty()) {
             chart.setHint("还没有记录到用电");
             chart.setDays(new float[0], null);
@@ -674,6 +830,13 @@ public class MainActivity extends Activity {
         tvUsage.setText(sb.toString());
     }
 
+    /** yyyyMMdd 往后推 n 天 */
+    private static String shiftDay(String key, int n) {
+        long ts = UsageLog.keyToMillis(key);
+        if (ts <= 0) return key;
+        return UsageLog.dayKey(ts + n * 86400000L);
+    }
+
     private static double usedOn(java.util.List<UsageLog.Day> all, String key) {
         for (int i = all.size() - 1; i >= 0; i--) {
             if (key.equals(all.get(i).key)) return all.get(i).used;
@@ -687,12 +850,6 @@ public class MainActivity extends Activity {
         if (v >= 1000) return String.valueOf(Math.round(v));
         if (v >= 10) return String.format(Locale.US, "%.1f", v);
         return String.format(Locale.US, "%.2f", v);
-    }
-
-    private static String dayKeyAgo(int daysAgo) {
-        java.util.Calendar c = java.util.Calendar.getInstance();
-        c.add(java.util.Calendar.DAY_OF_YEAR, -daysAgo);
-        return UsageLog.dayKey(c.getTimeInMillis());
     }
 
     private static String one(double v) {

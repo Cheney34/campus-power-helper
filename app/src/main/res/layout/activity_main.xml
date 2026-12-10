@@ -398,11 +398,53 @@
                         android:textSize="16sp" />
                 </LinearLayout>
 
+                <!-- 画法切换：同一份数据，柱状 / 曲线两种画法 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="end|center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:tag="t3"
+                        android:text="画法"
+                        android:textSize="10sp" />
+
+                    <TextView
+                        android:id="@+id/chart_bar"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="柱状"
+                        android:textSize="10sp" />
+
+                    <TextView
+                        android:id="@+id/chart_line"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="6dp"
+                        android:gravity="center"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="曲线"
+                        android:textSize="10sp" />
+                </LinearLayout>
+
                 <cn.gdgm.powerwidget.ChartView
                     android:id="@+id/chart"
                     android:layout_width="match_parent"
                     android:layout_height="148dp"
-                    android:layout_marginTop="10dp" />
+                    android:layout_marginTop="6dp" />
 
                 <TextView
                     android:id="@+id/tv_usage"

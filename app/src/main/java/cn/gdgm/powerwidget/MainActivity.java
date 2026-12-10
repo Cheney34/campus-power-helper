@@ -43,6 +43,7 @@ public class MainActivity extends Activity {
 
     private ChartView chart;
     private TextView tvUsage, segDay, segWeek, segMonth, segYear, segTotal;
+    private TextView chartBar, chartLine;
     private TextView statDay, statWeek, statMonth, statYear, statTotal;
     private LinearLayout periodBar;
     private TextView periodPrev, periodNext, periodLabel;
@@ -95,6 +96,8 @@ public class MainActivity extends Activity {
         segMonth = (TextView) findViewById(R.id.seg_month);
         segYear = (TextView) findViewById(R.id.seg_year);
         segTotal = (TextView) findViewById(R.id.seg_total);
+        chartBar = (TextView) findViewById(R.id.chart_bar);
+        chartLine = (TextView) findViewById(R.id.chart_line);
         statDay = (TextView) findViewById(R.id.stat_day);
         statWeek = (TextView) findViewById(R.id.stat_week);
         statMonth = (TextView) findViewById(R.id.stat_month);
@@ -492,6 +495,24 @@ public class MainActivity extends Activity {
         updateUsage();
     }
 
+    /**
+     * 画法：一个全局偏好，没设过就按口径给默认值——
+     * 本周 / 本月 / 年度本来就是「一天一根」，默认柱状；
+     * 今天与累计是连续累积的，默认折线。
+     */
+    private int chartStyle(int mode) {
+        String v = Prefs.get(this, "chart_style", "");
+        if ("0".equals(v)) return ChartView.STYLE_LINE;
+        if ("1".equals(v)) return ChartView.STYLE_BAR;
+        return (mode == MODE_WEEK || mode == MODE_MONTH || mode == MODE_YEAR)
+                ? ChartView.STYLE_BAR : ChartView.STYLE_LINE;
+    }
+
+    private void setChartStyle(int style) {
+        Prefs.set(this, "chart_style", String.valueOf(style));
+        updateUsage();
+    }
+
     private void setupUsage() {
         segDay.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -521,6 +542,20 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 setUsageMode(MODE_TOTAL);
+            }
+        });
+
+        // 画法切换：柱状 / 曲线
+        chartBar.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setChartStyle(ChartView.STYLE_BAR);
+            }
+        });
+        chartLine.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setChartStyle(ChartView.STYLE_LINE);
             }
         });
 
@@ -563,12 +598,16 @@ public class MainActivity extends Activity {
         if (chart == null) return;
         Palette p = Palette.current(this);
         int mode = usageMode();
+        int style = chartStyle(mode);
         chart.setColors(p.accent, p.dark ? 0x1FFFFFFF : 0x14000000, p.text3, p.card);
+        chart.setStyle(style);
         styleChip(segDay, mode == MODE_TODAY, p);
         styleChip(segWeek, mode == MODE_WEEK, p);
         styleChip(segMonth, mode == MODE_MONTH, p);
         styleChip(segYear, mode == MODE_YEAR, p);
         styleChip(segTotal, mode == MODE_TOTAL, p);
+        styleChip(chartBar, style == ChartView.STYLE_BAR, p);
+        styleChip(chartLine, style == ChartView.STYLE_LINE, p);
 
         UsageLog.Stats st = UsageLog.stats(this);
         statDay.setText(kwh(st.today));
@@ -668,7 +707,9 @@ public class MainActivity extends Activity {
         String range = d.start > d.end
                 ? " · " + one(d.start) + " → " + one(d.end)
                 : "";
-        tvUsage.setText("今天已用 " + one(d.used) + " 度" + range + " · " + d.points + " 次采样");
+        boolean bars = chart.getStyle() == ChartView.STYLE_BAR;
+        tvUsage.setText("今天已用 " + one(d.used) + " 度" + range + " · " + d.points + " 次采样"
+                + (bars ? " · 柱状为每小时用量" : ""));
     }
 
     /** 本周：周一到周日，每天一根柱子（还没到的日子是空的） */
@@ -808,13 +849,15 @@ public class MainActivity extends Activity {
                     : "还没有记录到用电，攒够一天就有曲线");
             return;
         }
+        // 柱状看的是「每天用了多少」，所以不传累计值，直接传当日用量
+        boolean bars = chart.getStyle() == ChartView.STYLE_BAR;
         int n = all.size();
         float[] vals = new float[n];
         String[] labels = new String[n];
         double cum = st.base;
         for (int i = 0; i < n; i++) {
             cum += all.get(i).used;
-            vals[i] = (float) cum;
+            vals[i] = bars ? (float) all.get(i).used : (float) cum;
             labels[i] = UsageLog.shortDay(all.get(i).key);
         }
         chart.setHint("还没有足够的记录");
@@ -823,6 +866,7 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         sb.append("累计 ").append(one(st.total)).append(" 度 · 记录 ").append(st.days).append(" 天");
         sb.append("\n日均 ").append(one(st.total / Math.max(1, st.days))).append(" 度");
+        if (bars) sb.append(" · 柱状为每日用量");
         if (st.since > 0) {
             sb.append(" · 自 ").append(new SimpleDateFormat("yyyy/M/d", Locale.CHINA)
                     .format(new Date(st.since))).append(" 起");

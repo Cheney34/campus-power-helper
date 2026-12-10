@@ -12,10 +12,16 @@ import android.view.View;
 import java.util.Locale;
 
 /**
- * 用电曲线：三种模式
- *   MODE_HOUR  今日分时（横轴 0–24 点，纵轴累计用量）
- *   MODE_DAY   近 N 天（每天一个点，折线）
- *   MODE_BAR   周/月/年柱状（每天或每月一根）
+ * 用电图表。口径（画什么）和画法（怎么画）是两件事，分开存：
+ *   MODE_HOUR  今日分时（横轴 0–24 点）
+ *   MODE_DAY   逐日序列（每天一个点）
+ *   MODE_BAR   周/月/年的逐格序列（每天或每月一根）
+ *
+ *   STYLE_LINE 折线 + 面积渐变
+ *   STYLE_BAR  柱状
+ *
+ * 累计口径（今日分时、累计）画柱状时会先取相邻差：柱子立的是「这一格用了多少」，
+ * 累计值直接立成柱子只会看到一条楼梯，读不出哪一段费电。
  *
  * 纯 Canvas 画，不依赖第三方绘图库，深色/浅色只换三个颜色。
  */
@@ -23,7 +29,10 @@ public class ChartView extends View {
 
     public static final int MODE_HOUR = 0;
     public static final int MODE_DAY = 1;
-    public static final int MODE_BAR = 2;
+    public static final int MODE_BAR = 2;   // 沿用 4.4 的旧名，实际是「逐格序列」
+
+    public static final int STYLE_LINE = 0;
+    public static final int STYLE_BAR = 1;
 
     private final Paint pLine = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pFill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -35,6 +44,9 @@ public class ChartView extends View {
     private final Path area = new Path();
 
     private int mode = MODE_HOUR;
+    private int style = STYLE_LINE;
+    /** 当前序列是不是累计值（今日分时、累计两个口径） */
+    private boolean cumulative = false;
     private float[] vals = new float[0];
     private String[] labels = new String[0];
     private String hint = "还没有数据";
@@ -86,6 +98,7 @@ public class ChartView extends View {
     /** 今日分时：hourly[i] 是第 i 小时结束时的累计用量，-1 表示还没到 */
     public void setHourly(float[] hourly) {
         mode = MODE_HOUR;
+        cumulative = true;
         int n = 0;
         for (int i = 0; i < hourly.length; i++) {
             if (hourly[i] >= 0) n = i;
@@ -99,18 +112,37 @@ public class ChartView extends View {
 
     /** 近 N 天：每天一个用量 */
     public void setDays(float[] perDay, String[] dayLabels) {
+        setDays(perDay, dayLabels, false);
+    }
+
+    /** 近 N 天；accumulate 为 true 表示传进来的是逐日累计值 */
+    public void setDays(float[] perDay, String[] dayLabels, boolean accumulate) {
         mode = MODE_DAY;
+        cumulative = accumulate;
         vals = perDay == null ? new float[0] : perDay;
         labels = dayLabels;
         invalidate();
     }
 
-    /** 柱状：周/月/年视图，每格一根柱子 */
+    /** 柱状口径：周/月/年视图，每格一根柱子 */
     public void setBars(float[] perSlot, String[] slotLabels) {
         mode = MODE_BAR;
+        cumulative = false;
         vals = perSlot == null ? new float[0] : perSlot;
         labels = slotLabels;
         invalidate();
+    }
+
+    /** 画法：折线 / 柱状。和口径互不影响，切换只重画不重算 */
+    public void setStyle(int s) {
+        if (s != STYLE_LINE && s != STYLE_BAR) return;
+        if (style == s) return;
+        style = s;
+        invalidate();
+    }
+
+    public int getStyle() {
+        return style;
     }
 
     public void setHint(String h) {
@@ -148,25 +180,36 @@ public class ChartView extends View {
             return;
         }
 
+        // 柱状要看的是「每格用了多少」，累计序列先转成相邻差
+        float[] series = style == STYLE_BAR ? barSeries() : vals;
+
         float maxV = 0.2f;
-        for (float v : vals) maxV = Math.max(maxV, v);
+        for (float v : series) maxV = Math.max(maxV, v);
         maxV = niceMax(maxV);
 
-        // 横向网格 + 纵轴刻度
+        drawGrid(canvas, w, pl, pr, pt, plotW, plotH, maxV);
+
+        if (style == STYLE_BAR) {
+            drawBars(canvas, w, pl, pr, pt, plotW, plotH, maxV, series);
+        } else {
+            drawLine(canvas, w, pl, pr, pt, plotW, plotH, maxV);
+        }
+    }
+
+    /** 横向网格 + 纵轴刻度 */
+    private void drawGrid(Canvas canvas, int w, float pl, float pr, float pt,
+                          float plotW, float plotH, float maxV) {
         for (int i = 0; i <= 3; i++) {
             float y = pt + plotH * (1 - i / 3f);
             canvas.drawLine(pl, y, w - pr, y, pGrid);
             String s = fmt(maxV * i / 3f);
             canvas.drawText(s, pl - d(6f) - pText.measureText(s), y + d(3.5f), pText);
         }
+    }
 
-        // 柱状模式：周/月/年，每格一根
-        if (mode == MODE_BAR) {
-            drawBars(canvas, w, pl, pr, pt, plotW, plotH, maxV);
-            return;
-        }
-
-        // 折线路径
+    /** 折线：路径 + 面积渐变 + 末点实心点 */
+    private void drawLine(Canvas canvas, int w, float pl, float pr, float pt,
+                          float plotW, float plotH, float maxV) {
         int n = vals.length;
         path.reset();
         area.reset();
@@ -205,29 +248,35 @@ public class ChartView extends View {
     }
 
     /**
-     * 柱状图：周 / 月 / 年视图。
-     * 每个 slot 等宽，柱宽取 slot 的 56%（上限 18dp），顶边圆角 2dp。
-     * slot 少（≤12）时把数值标在柱顶，多了就只靠纵轴刻度，不然字会糊成一片。
+     * 柱状图：每格等宽。
+     * 柱宽取格宽的 56%（上限 18dp），顶边圆角 2dp。
+     * 格少（≤7）时把数值标在柱顶，多了就只靠纵轴刻度，不然字会糊成一片。
+     * 今日分时固定 24 格，即使只攒了几个小时，柱子也落在对应的小时位置上。
      */
     private void drawBars(Canvas canvas, int w, float pl, float pr, float pt,
-                          float plotW, float plotH, float maxV) {
-        int n = vals.length;
+                          float plotW, float plotH, float maxV, float[] series) {
+        int n = series.length;
         float baseY = pt + plotH;
-        float slot = plotW / n;
+        float slot = plotW / (mode == MODE_HOUR ? 24f : n);
+        if (slot <= 0) return;
         float barW = Math.min(slot * 0.56f, d(18f));
-        if (barW < d(3f)) barW = d(3f);
+        if (barW < d(2f)) barW = d(2f);   // 24 根挤在一屏时靠柱间缝隙区分
 
-        boolean withValue = n <= 7;   // 只在周视图标数值，月/年格子太窄，标了会糊
+        // 标数值要同时满足「格数少」和「格够宽」：今日柱状格只有 12dp 左右，
+        // 一标就几个数叠在一起，宁可只留纵轴刻度
+        boolean withValue = n <= 7 && slot >= d(28f);
+        float[] xs = new float[n];
         for (int i = 0; i < n; i++) {
-            float v = Math.max(0, vals[i]);
+            float v = Math.max(0, series[i]);
             float cx = pl + slot * i + slot / 2f;
+            xs[i] = cx;
             float h = plotH * (v / maxV);
             if (h < d(1.2f) && v > 0) h = d(1.2f);   // 极小值也留一条，不然看不出有数据
             float left = cx - barW / 2f;
             float top = baseY - h;
 
             if (v <= 0) {
-                // 零值画一条淡淡的底线，表示"这天没数据"而不是"图坏了"
+                // 零值画一条淡淡的底线，表示"这格没数据"而不是"图坏了"
                 pFill.setShader(null);
                 pFill.setColor(withAlpha(cText, 0.18f));
                 canvas.drawRect(left, baseY - d(1f), left + barW, baseY, pFill);
@@ -251,21 +300,21 @@ public class ChartView extends View {
             }
         }
 
-        // 横轴标签：格数多的时候等分取 4 个，首尾一定在里面
-        if (labels == null || labels.length != n) return;
-        float ly = baseY + d(13f);
-        if (n <= 7) {
-            for (int i = 0; i < n; i++) {
-                drawXLabel(canvas, pl + slot * i + slot / 2f, labels[i], pl, w - pr, ly);
-            }
-        } else {
-            for (int k = 0; k < 4; k++) {
-                int i = Math.round(k * (n - 1) / 3f);
-                if (i < 0) i = 0;
-                if (i >= n) i = n - 1;
-                drawXLabel(canvas, pl + slot * i + slot / 2f, labels[i], pl, w - pr, ly);
-            }
+        drawXLabels(canvas, xs, n, pl, w - pr, baseY);
+    }
+
+    /** 柱状的绘制值：累计序列取相邻差，其余原样 */
+    private float[] barSeries() {
+        if (!cumulative) return vals;
+        int n = vals.length;
+        float[] out = new float[n];
+        float prev = 0;
+        for (int i = 0; i < n; i++) {
+            float v = Math.max(0, vals[i]);
+            out[i] = Math.max(0, v - prev);
+            prev = v;
         }
+        return out;
     }
 
     private float xFor(int i, int n, float pl, float plotW) {

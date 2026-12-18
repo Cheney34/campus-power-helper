@@ -330,9 +330,15 @@ public class UsageLog {
             d.used = used;
             carry = prev;
 
-            // 把有数据的小时向前补齐，曲线才不会在没采样的整点断掉
-            float lastVal = -1f;
+            // 把有数据的小时向前补齐，曲线才不会在没采样的整点断掉；
+            // 但只补到最后一个「真实采样小时」，不要一路补到 24 点——
+            // 否则今天的分时曲线会平直拖到 24:00，末点落在午夜，看着像超前。
+            int lastReal = -1;
             for (int i = 0; i < 25; i++) {
+                if (hourly[i] >= 0) lastReal = i;
+            }
+            float lastVal = -1f;
+            for (int i = 0; i <= lastReal; i++) {
                 if (hourly[i] >= 0) lastVal = hourly[i];
                 else if (lastVal >= 0) hourly[i] = lastVal;
             }

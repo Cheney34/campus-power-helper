@@ -712,20 +712,24 @@ public class MainActivity extends Activity {
                 + (bars ? " · 柱状为每小时用量" : ""));
     }
 
-    /** 本周：周一到周日，每天一根柱子（还没到的日子是空的） */
+    /** 本周：周一到今天，每天一根柱子（未来的日子不画，免得曲线拖到周日） */
     private void renderWeek(java.util.List<UsageLog.Day> all, UsageLog.Stats st) {
         String weekStart = UsageLog.weekStartKey(System.currentTimeMillis());
-        String[] labels = new String[7];
-        float[] vals = new float[7];
-        String[] keys = new String[7];
-        for (int i = 0; i < 7; i++) {
+        // 本周还没过完：只画到「今天」，未来的日子不进图——
+        // 否则折线会平直拖到周日、末点落在未来，看着像数据超前。
+        int todayIdx = (java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7; // 0=周一
+        int n = todayIdx + 1;
+        String[] labels = new String[n];
+        float[] vals = new float[n];
+        String[] keys = new String[n];
+        for (int i = 0; i < n; i++) {
             keys[i] = shiftDay(weekStart, i);
             labels[i] = WEEK_CHARS[i];
             vals[i] = (float) usedOn(all, keys[i]);
         }
-        showPeriodLabel(UsageLog.shortDay(keys[0]) + " – " + UsageLog.shortDay(keys[6]));
+        showPeriodLabel(UsageLog.shortDay(weekStart) + " – " + UsageLog.shortDay(keys[n - 1]));
 
-        String range = UsageLog.shortDay(keys[0]) + " – " + UsageLog.shortDay(keys[6]);
+        String range = UsageLog.shortDay(weekStart) + " – " + UsageLog.shortDay(shiftDay(weekStart, 6));
         if (st.weekDays == 0) {
             chart.setHint("本周还没有记录");
             chart.setBars(new float[0], null);
@@ -748,6 +752,15 @@ public class MainActivity extends Activity {
     private void renderMonth(java.util.List<UsageLog.Day> all) {
         String ym = browseMonth();
         float[] vals = UsageLog.monthSeries(all, ym);
+        // 本月还没过完：未来的日期不该出现在图上——否则柱子会一路铺到月末，
+        // 折线的末点也会落在「这个月最后一天」，看着像数据超前了。只画到今天。
+        String nowYm = UsageLog.monthKey(System.currentTimeMillis());
+        if (ym.equals(nowYm)) {
+            int todayDay = Integer.parseInt(UsageLog.dayKey(System.currentTimeMillis()).substring(6, 8));
+            if (todayDay >= 1 && todayDay < vals.length) {
+                vals = java.util.Arrays.copyOf(vals, todayDay);
+            }
+        }
         String[] labels = new String[vals.length];
         for (int i = 0; i < vals.length; i++) labels[i] = String.valueOf(i + 1);
 
@@ -795,8 +808,16 @@ public class MainActivity extends Activity {
     private void renderYear(java.util.List<UsageLog.Day> all) {
         String year = browseYear();
         float[] vals = UsageLog.yearSeries(all, year);
-        String[] labels = new String[12];
-        for (int i = 0; i < 12; i++) labels[i] = (i + 1) + "月";
+        // 今年还没过完：未来的月份不该出现在图上，只画到本月。
+        String nowYear = UsageLog.monthKey(System.currentTimeMillis()).substring(0, 4);
+        if (year.equals(nowYear)) {
+            int nowMonth = Integer.parseInt(UsageLog.monthKey(System.currentTimeMillis()).substring(4, 6));
+            if (nowMonth >= 1 && nowMonth < vals.length) {
+                vals = java.util.Arrays.copyOf(vals, nowMonth);
+            }
+        }
+        String[] labels = new String[vals.length];
+        for (int i = 0; i < vals.length; i++) labels[i] = (i + 1) + "月";
 
         showPeriodLabel(year + " 年");
 
@@ -804,7 +825,7 @@ public class MainActivity extends Activity {
         int monthsWith = 0;
         double peak = 0;
         int peakMonth = 0;
-        for (int i = 0; i < 12; i++) {
+        for (int i = 0; i < vals.length; i++) {
             if (vals[i] > 0.005f) {
                 sum += vals[i];
                 monthsWith++;
@@ -814,7 +835,6 @@ public class MainActivity extends Activity {
                 }
             }
         }
-        String nowYear = UsageLog.monthKey(System.currentTimeMillis()).substring(0, 4);
         periodNext.setVisibility(year.compareTo(nowYear) >= 0 ? View.INVISIBLE : View.VISIBLE);
         periodPrev.setVisibility(year.compareTo(earliestMonth().substring(0, 4)) <= 0
                 ? View.INVISIBLE : View.VISIBLE);
